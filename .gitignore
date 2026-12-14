@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# PyInstaller & Build Artifacts
+build/
+dist/
+*.spec
+installer/payload.zip
+
+# Tauri / Node / Rust
+ui-tauri/node_modules/
+ui-tauri/dist/
+ui-tauri/src-tauri/target/
+ui-tauri/src-tauri/gen/
+ui-tauri/src-tauri/binaries/*.exe
+
+# OS / Editor / Backups
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.bak
+*.tmp
+*.log

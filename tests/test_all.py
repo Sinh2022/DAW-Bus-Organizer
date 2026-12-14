@@ -1,0 +1,779 @@
+import gzip
+import math
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import daw_cubase_nuendo as cn
+import daw_flstudio as fl
+from audio_silence import SilenceConfig
+from audio_tempo import detect_bpm_from_wavs
+from classifier import BUS_BY_NAME, bus_override_scope, reaper_color_int
+from daw_dispatcher import UnsupportedDAWError, organize_project
+from multitrack_creator import (
+    create_projects_from_multitrack,
+    get_default_projects_dir,
+    resolve_multitrack_output_dir,
+)
+from project_inspector import inspect_daw_project, inspect_multitrack_inputs
+
+
+def _write_test_wav(path: str, sr: int, dur_sec: float, active_windows: list[tuple[float, float]]):
+    """Write a 16-bit mono PCM WAV with 1kHz tone inside `active_windows` and pure silence elsewhere."""
+    total_frames = int(round(sr * dur_sec))
+    samples = bytearray(total_frames * 2)
+    amp = 16000
+    for s_sec, e_sec in active_windows:
+        s_i = max(0, int(round(s_sec * sr)))
+        e_i = min(total_frames, int(round(e_sec * sr)))
+        for idx in range(s_i, e_i):
+            val = int(amp * math.sin(2.0 * math.pi * 1000.0 * (idx / sr)))
+            struct.pack_into("<h", samples, idx * 2, val)
+    data_sz = len(samples)
+    with open(path, "wb") as f:
+        f.write(b"RIFF")
+        f.write(struct.pack("<I", 36 + data_sz))
+        f.write(b"WAVE")
+        f.write(b"fmt ")
+        f.write(struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16))
+        f.write(b"data")
+        f.write(struct.pack("<I", data_sz))
+        f.write(samples)
+
+
+def verify_nuendo_full(npr_path: str, expect_color_children: bool = True, check_palette: bool = True, expect_silence_fades: bool = False):
+    d, cs = cn.load_rif2_chunks(npr_path)
+    arch = cs[3][3]
+    tags, objs, crossings = cn.parse_arch_objects(arch)
+    assert crossings == 0, f"Crossings={crossings}"
+    for o in objs:
+        if o[5] == "REF":
+            assert o[6] < o[0], f"Forward REF {o[4]} @{o[0]:#x} -> {o[6]:#x}"
+
+    by_name = {}
+    for o in objs:
+        by_name.setdefault(o[4], []).append(o)
+
+    mfts = [o for o in by_name["MFolderTrack"] if cn.get_track_name(arch, objs, o) != "Stereo Out"]
+    assert len(mfts) == 6, f"Expected 6 BUS folders, got {len(mfts)}"
+
+    obv_prefix = b"OutputBusValue\x00\x00\x02\x00\x06\x00\x00\x00\x01\x00\x00\x00\x06Value\x00\x00\x01"
+    drum_starts = {}
+    for f in mfts:
+        fname = cn.get_track_name(arch, objs, f)
+        p_fb = arch.rfind(b"braF\x00\x01", f[2], f[3])
+        assert p_fb != -1
+        exp_col = struct.unpack(">Q", arch[p_fb + 6 : p_fb + 14])[0]
+        if check_palette:
+            assert exp_col == BUS_BY_NAME[fname].nuendo_color
+
+        grp = [d_ for d_ in by_name["MDeviceTrackEvent"] if f[2] <= d_[0] and d_[3] <= f[3]][0]
+        p_own = arch.find(b"OwnInputBus", grp[2], grp[3])
+        p_ou = arch.find(b"Bus UID\x00\x00\x01", p_own, p_own + 120)
+        own_uid = struct.unpack(">Q", arch[p_ou + 10 : p_ou + 18])[0]
+
+        children = [m for m in by_name["MAudioTrackEvent"] if f[2] <= m[0] and m[3] <= f[3]]
+        assert len(children) >= 1
+        for ch in children:
+            p_obv = arch.find(obv_prefix, ch[2], ch[3])
+            assert struct.unpack(">Q", arch[p_obv + len(obv_prefix) : p_obv + len(obv_prefix) + 8])[0] == own_uid
+            if expect_color_children:
+                p_cb = arch.find(b"braF\x00\x01", ch[2], ch[3])
+                assert p_cb != -1
+                assert struct.unpack(">Q", arch[p_cb + 6 : p_cb + 14])[0] == exp_col
+            if expect_silence_fades and fname == "DRUM BUS":
+                cname = cn.get_track_name(arch, objs, ch)
+                maes = [o for o in objs if ch[2] <= o[0] and o[3] <= ch[3] and o[4] == "MAudioEvent"]
+                st0 = struct.unpack(">d", arch[maes[0][2] + 2 : maes[0][2] + 10])[0]
+                drum_starts[cname] = (st0, len(maes))
+
+    if expect_silence_fades:
+        assert "MFadeIn" in by_name and "MFadeOut" in by_name and "MLinearInterpolator" in by_name
+        bar_sec = 4.0 * 60.0 / 67.0
+        for cname, (st0, cnt) in drum_starts.items():
+            # Every DRUM BUS track starts on the exact same Bar-aligned boundary
+            assert abs((st0 / bar_sec) - round(st0 / bar_sec)) < 1e-3, f"{cname} st0={st0} not bar-aligned"
+        assert abs(drum_starts["KICK"][0] - drum_starts["SNARE"][0]) < 1e-3
+        assert abs(drum_starts["KICK"][0] - drum_starts["HIHAT"][0]) < 1e-3
+        assert abs(drum_starts["KICK"][0] - drum_starts["OH"][0]) < 1e-3
+        assert drum_starts["TOMS"][1] >= 2 and drum_starts["CYMBAL 1"][1] >= 2
+
+    track_objs = [o for o in objs if o[4] in ("MFolderTrack", "MDeviceTrackEvent", "MAudioTrackEvent")]
+    p_ml = arch.find(b"MLoudnessTrackEvent") - 12
+    tbl_s = p_ml - len(track_objs) * 10
+    assert struct.unpack(">H", arch[tbl_s - 2 : tbl_s])[0] == len(track_objs)
+    tbl_ptrs = {struct.unpack(">HQ", arch[tbl_s + k * 10 : tbl_s + k * 10 + 10])[1] for k in range(len(track_objs))}
+    assert tbl_ptrs == {to[1] for to in track_objs}
+
+
+def test_nuendo():
+    pre_bus = r"C:\MIX\180 Degree Vitagen Remake\180 Degree Vitagen Remake.npr.pre-bus.bak"
+    if os.path.exists(pre_bus):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_in = os.path.join(tmp, "180 Degree Vitagen Remake.npr")
+            shutil.copy2(pre_bus, tmp_in)
+            res = organize_project(tmp_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+            assert res["silence_stats"]["tracks_split"] >= 20
+            assert res["silence_stats"]["bpm"] == 67.0
+            verify_nuendo_full(res["output_path"], expect_color_children=True, expect_silence_fades=True)
+        print(f"[PASS] test_nuendo (ungrouped + bar-grid silence fades @ 67 BPM: {res['silence_stats']['tracks_split']} tracks)")
+
+    grouped_npr = r"C:\MIX\180 Degree Vitagen Remake\180 Degree Vitagen Remake.npr"
+    if os.path.exists(grouped_npr):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_g = os.path.join(tmp, "grouped.npr")
+            shutil.copy2(grouped_npr, tmp_g)
+            res2 = organize_project(tmp_g, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+            assert res2["silence_stats"]["tracks_split"] >= 1
+            verify_nuendo_full(res2["output_path"], expect_color_children=True, check_palette=False, expect_silence_fades=True)
+    print("[PASS] test_nuendo (already-grouped color + silence sync)")
+
+
+def test_dawproject():
+    with tempfile.TemporaryDirectory() as tmp:
+        sr = 8000
+        _write_test_wav(os.path.join(tmp, "Kick.wav"), sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(os.path.join(tmp, "Snare.wav"), sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(os.path.join(tmp, "HiHat.wav"), sr, 30.0, [(5.8, 12.1), (20.3, 26.1)])
+
+        tracks = [
+            ("Track 1", "Kick.wav"),
+            ("Snare", "Snare.wav"),
+            ("HiHat", "HiHat.wav"),
+            ("Bass", ""),
+            ("Clean Guitar", ""),
+            ("Piano", ""),
+            ("Strings", ""),
+            ("Riser FX", ""),
+            ("Lead Vocal", ""),
+        ]
+        root = ET.Element("Project", {"version": "1.0"})
+        ET.SubElement(root, "Application", {"name": "Studio One", "version": "7.0"})
+        struct_el = ET.SubElement(root, "Structure")
+        ET.SubElement(struct_el, "Channel", {"role": "master", "audioChannels": "2", "id": "id0", "name": "Master"})
+        arr_el = ET.SubElement(root, "Arrangement", {"id": "arr0", "timeUnit": "seconds"})
+        lanes_root = ET.SubElement(arr_el, "Lanes", {"id": "lanes0"})
+        for idx, (nm, wav) in enumerate(tracks, start=1):
+            tr = ET.SubElement(struct_el, "Track", {"contentType": "audio", "loaded": "true", "id": f"tr{idx}", "name": nm})
+            ET.SubElement(tr, "Channel", {"role": "regular", "audioChannels": "2", "destination": "id0", "id": f"ch{idx}", "name": nm})
+            if wav:
+                ln = ET.SubElement(lanes_root, "Lanes", {"track": f"tr{idx}", "id": f"ln{idx}"})
+                cls = ET.SubElement(ln, "Clips", {"id": f"cls{idx}"})
+                cl = ET.SubElement(cls, "Clip", {"id": f"cl{idx}", "time": "0.0", "duration": "30.0", "playStart": "0.0"})
+                au = ET.SubElement(cl, "Audio", {"id": f"au{idx}"})
+                ET.SubElement(au, "File", {"path": wav})
+
+        dp_in = os.path.join(tmp, "song.dawproject")
+        with zipfile.ZipFile(dp_in, "w") as zf:
+            zf.writestr("project.xml", ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+        res = organize_project(dp_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["silence_stats"]["tracks_split"] == 3
+        with zipfile.ZipFile(res["output_path"], "r") as zout:
+            out_root = ET.fromstring(zout.read("project.xml"))
+        out_struct = out_root.find("Structure")
+        folders = [t for t in out_struct if t.tag == "Track" and t.attrib.get("contentType") == "tracks"]
+        assert len(folders) == 6
+        drum = [t for t in folders if t.attrib["name"] == "DRUM BUS"][0]
+        # Track 1 unnamed -> resolved from Kick.wav -> Kick!
+        kick = [t for t in drum if t.tag == "Track" and t.attrib["name"] == "Kick"][0]
+        assert kick.attrib["color"] == BUS_BY_NAME["DRUM BUS"].hex_color
+
+        # Check aligned <Clip> splits snapped to 1 Bar (2.0s @ 120 BPM 4/4) & fadeInTime/fadeOutTime
+        drum_starts = {}
+        for ln in out_root.findall("Arrangement/Lanes/Lanes"):
+            tid = ln.attrib.get("track")
+            if tid in ("tr1", "tr2", "tr3"):
+                cls = [c for c in ln.find("Clips") if c.tag == "Clip"]
+                assert len(cls) == 2
+                assert float(cls[0].attrib["fadeInTime"]) > 0 and float(cls[0].attrib["fadeOutTime"]) > 0
+                assert abs(float(cls[0].attrib["time"]) - 4.0) < 1e-4
+                assert abs(float(cls[0].attrib["duration"]) - 10.0) < 1e-4
+                assert abs(float(cls[1].attrib["time"]) - 20.0) < 1e-4
+                assert abs(float(cls[1].attrib["duration"]) - 8.0) < 1e-4
+                drum_starts[tid] = float(cls[0].attrib["time"])
+        assert abs(drum_starts["tr1"] - drum_starts["tr2"]) < 1e-4
+        assert abs(drum_starts["tr1"] - drum_starts["tr3"]) < 1e-4
+
+        # Idempotency re-run check
+        res2 = organize_project(res["output_path"], color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        with zipfile.ZipFile(res2["output_path"], "r") as zout2:
+            out_root2 = ET.fromstring(zout2.read("project.xml"))
+        assert len([t for t in out_root2.find("Structure") if t.tag == "Track" and t.attrib.get("contentType") == "tracks"]) == 6
+    print("[PASS] test_dawproject (unnamed fallback + silence split + fades + idempotency)")
+
+
+def test_ableton():
+    with tempfile.TemporaryDirectory() as tmp:
+        sr = 8000
+        kw = os.path.join(tmp, "Kick.wav")
+        sw = os.path.join(tmp, "Snare.wav")
+        hw = os.path.join(tmp, "HiHat.wav")
+        _write_test_wav(kw, sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(sw, sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(hw, sr, 30.0, [(5.8, 12.1), (20.3, 26.1)])
+
+        tracks = [
+            ("1-Audio", kw),
+            ("Snare", sw),
+            ("HiHat", hw),
+            ("Bass", ""),
+            ("Clean Guitar", ""),
+            ("Piano", ""),
+            ("Strings", ""),
+            ("Riser FX", ""),
+            ("Lead Vocal", ""),
+        ]
+        root = ET.Element("Ableton", {"MajorVersion": "5", "MinorVersion": "11.0_433"})
+        ls = ET.SubElement(root, "LiveSet")
+        ET.SubElement(ls, "NextPointeeId", {"Value": "100"})
+        mt = ET.SubElement(ls, "MasterTrack")
+        t_el = ET.SubElement(ET.SubElement(ET.SubElement(mt, "DeviceChain"), "Mixer"), "Tempo")
+        ET.SubElement(t_el, "Manual", {"Value": "120"})
+
+        tr_el = ET.SubElement(ls, "Tracks")
+        for idx, (nm, wav) in enumerate(tracks, start=1):
+            at = ET.SubElement(tr_el, "AudioTrack", {"Id": str(idx)})
+            nm_el = ET.SubElement(at, "Name")
+            ET.SubElement(nm_el, "EffectiveName", {"Value": nm})
+            ET.SubElement(at, "Color", {"Value": "0"})
+            ET.SubElement(at, "TrackGroupId", {"Value": "-1"})
+            dc = ET.SubElement(at, "DeviceChain")
+            aor = ET.SubElement(dc, "AudioOutputRouting")
+            ET.SubElement(aor, "Target", {"Value": "AudioOut/Master"})
+            if wav:
+                evs = ET.SubElement(ET.SubElement(ET.SubElement(ET.SubElement(dc, "MainSequencer"), "Sample"), "ArrangerAutomation"), "Events")
+                ac = ET.SubElement(evs, "AudioClip", {"Id": str(50 + idx), "Time": "0"})
+                ET.SubElement(ac, "Name", {"Value": os.path.splitext(os.path.basename(wav))[0]})
+                ET.SubElement(ac, "Color", {"Value": "0"})
+                fref = ET.SubElement(ET.SubElement(ac, "SampleRef"), "FileRef")
+                ET.SubElement(fref, "Path", {"Value": wav})
+
+        als_in = os.path.join(tmp, "demo.als")
+        with gzip.open(als_in, "wb") as f:
+            f.write(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        res = organize_project(als_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["silence_stats"]["tracks_split"] == 3
+        with gzip.open(res["output_path"], "rb") as f:
+            out_root = ET.fromstring(f.read())
+        drum_tracks = [t for t in out_root.find("LiveSet/Tracks") if t.tag == "AudioTrack" and t.find("Name/EffectiveName").attrib["Value"] in ("Kick", "Snare", "HiHat")]
+        assert len(drum_tracks) == 3
+        starts = []
+        for tr in drum_tracks:
+            clips = list(tr.findall("DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip"))
+            assert len(clips) == 2
+            assert clips[0].find("Fade").attrib["Value"] == "true"
+            assert float(clips[0].find("FadeInLength").attrib["Value"]) > 0
+            assert clips[0].find("Color").attrib["Value"] == str(BUS_BY_NAME["DRUM BUS"].ableton_color)
+            # At 120 BPM 4/4, 4.0s = 8.0 beats, 20.0s = 40.0 beats
+            assert abs(float(clips[0].attrib["Time"]) - 8.0) < 1e-4
+            assert abs(float(clips[1].attrib["Time"]) - 40.0) < 1e-4
+            starts.append(float(clips[0].attrib["Time"]))
+        assert max(starts) - min(starts) < 1e-4
+    print("[PASS] test_ableton (unnamed fallback + clip color + silence split + fades)")
+
+
+def test_reaper():
+    with tempfile.TemporaryDirectory() as tmp:
+        sr = 8000
+        kw = os.path.join(tmp, "Kick.wav")
+        sw = os.path.join(tmp, "Snare.wav")
+        hw = os.path.join(tmp, "HiHat.wav")
+        _write_test_wav(kw, sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(sw, sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(hw, sr, 30.0, [(5.8, 12.1), (20.3, 26.1)])
+
+        lines = ['<REAPER_PROJECT 0.1 "7.0"\n']
+        for nm, wav in [("", kw), ("Snare", sw), ("HiHat", hw), ("Bass", ""), ("Clean Guitar", ""), ("Piano", ""), ("Strings", ""), ("Riser FX", ""), ("Lead Vocal", "")]:
+            lines += ["  <TRACK {00000000-0000-0000-0000-000000000001}\n", f'    NAME "{nm}"\n', "    PEAKCOL 16576\n", "    ISBUS 0 0\n", "    MAINSEND 1 0\n"]
+            if wav:
+                lines += [
+                    "    <ITEM\n",
+                    "      POSITION 0\n",
+                    "      LENGTH 30\n",
+                    "      SOFFS 0\n",
+                    f'      NAME "{os.path.splitext(os.path.basename(wav))[0]}"\n',
+                    "      <SOURCE WAVE\n",
+                    f'        FILE "{wav}"\n',
+                    "      >\n",
+                    "    >\n",
+                ]
+            lines.append("  >\n")
+        lines.append(">\n")
+
+        rpp_in = os.path.join(tmp, "demo.rpp")
+        with open(rpp_in, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        res = organize_project(rpp_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["silence_stats"]["tracks_split"] == 3
+        with open(res["output_path"], "r", encoding="utf-8") as f:
+            txt = f.read()
+        assert txt.count("ISBUS 1 1") == 6 and txt.count("ISBUS 2 -1") == 6
+        assert 'NAME "Kick"' in txt
+        assert txt.count("FADEIN 1 ") == 6 and txt.count("FADEOUT 1 ") == 6
+        assert "POSITION 4.000000" in txt and "POSITION 20.000000" in txt
+        # Verify item NAME inside <ITEM> was NOT overwritten by track-level _set_rpp_field
+        assert 'NAME "Snare"' in txt and 'NAME "HiHat"' in txt
+    print("[PASS] test_reaper (nested block safety + unnamed fallback + silence split + fades)")
+
+
+def test_waveform():
+    with tempfile.TemporaryDirectory() as tmp:
+        sr = 8000
+        kw = os.path.join(tmp, "Kick.wav")
+        sw = os.path.join(tmp, "Snare.wav")
+        hw = os.path.join(tmp, "HiHat.wav")
+        _write_test_wav(kw, sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(sw, sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(hw, sr, 30.0, [(5.8, 12.1), (20.3, 26.1)])
+
+        root = ET.Element("EDIT")
+        ET.SubElement(root, "TEMPOSEQUENCE")
+        for nm, wav in [("Track 1", kw), ("Snare", sw), ("HiHat", hw), ("Bass", ""), ("Clean Guitar", ""), ("Piano", ""), ("Strings", ""), ("Riser FX", ""), ("Lead Vocal", "")]:
+            tr = ET.SubElement(root, "TRACK", {"name": nm})
+            if wav:
+                ET.SubElement(tr, "AUDIOCLIP", {"id": "10", "source": wav, "start": "0", "length": "30", "offset": "0"})
+        wf_in = os.path.join(tmp, "demo.tracktionedit")
+        ET.ElementTree(root).write(wf_in, encoding="utf-8", xml_declaration=True)
+        res = organize_project(wf_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["silence_stats"]["tracks_split"] == 3
+        out_root = ET.parse(res["output_path"]).getroot()
+        folders = [e for e in out_root if e.tag == "FOLDERTRACK"]
+        assert len(folders) == 6
+        assert all("id" in f.attrib for f in folders)
+        drum = [f for f in folders if f.attrib["name"] == "DRUM BUS"][0]
+        kick = [t for t in drum.findall("TRACK") if t.attrib["name"] == "Kick"][0]
+        clips = kick.findall("AUDIOCLIP")
+        assert len(clips) == 2 and float(clips[0].attrib["fadeIn"]) > 0 and float(clips[0].attrib["fadeOut"]) > 0
+        assert abs(float(clips[0].attrib["start"]) - 4.0) < 1e-4 and abs(float(clips[0].attrib["length"]) - 10.0) < 1e-4
+        assert kick.attrib["colour"] == drum.attrib["colour"]
+    print("[PASS] test_waveform (unnamed fallback + FOLDERTRACK id + silence split + fades)")
+
+
+def test_ardour():
+    with tempfile.TemporaryDirectory() as tmp:
+        sr = 8000
+        kw = os.path.join(tmp, "Kick.wav")
+        sw = os.path.join(tmp, "Snare.wav")
+        hw = os.path.join(tmp, "HiHat.wav")
+        _write_test_wav(kw, sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(sw, sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(hw, sr, 30.0, [(5.8, 12.1), (20.3, 26.1)])
+
+        root = ET.Element("Session", {"sample-rate": str(sr)})
+        srcs = ET.SubElement(root, "Sources")
+        ET.SubElement(srcs, "Source", {"id": "s1", "name": "Kick.wav"})
+        ET.SubElement(srcs, "Source", {"id": "s2", "name": "Snare.wav"})
+        ET.SubElement(srcs, "Source", {"id": "s3", "name": "HiHat.wav"})
+        pls = ET.SubElement(root, "Playlists")
+        routes = ET.SubElement(root, "Routes")
+        m = ET.SubElement(routes, "Route", {"id": "1", "name": "Master"})
+        ET.SubElement(m, "PresentationInfo", {"order": "0", "flags": "MasterOut"})
+
+        specs = [
+            ("Audio 1", "s1", "Kick"),
+            ("Snare", "s2", "Snare"),
+            ("HiHat", "s3", "HiHat"),
+            ("Bass", "", ""),
+            ("Clean Guitar", "", ""),
+            ("Piano", "", ""),
+            ("Strings", "", ""),
+            ("Riser FX", "", ""),
+            ("Lead Vocal", "", ""),
+        ]
+        for idx, (nm, sid, rstem) in enumerate(specs, start=2):
+            pid = f"pl{idx}"
+            r = ET.SubElement(routes, "Route", {"id": str(idx), "name": nm, "playlist-id": pid})
+            ET.SubElement(r, "PresentationInfo", {"order": str(idx - 1), "color": "0"})
+            if sid:
+                pl = ET.SubElement(pls, "Playlist", {"id": pid, "name": rstem})
+                ET.SubElement(pl, "Region", {"id": str(100 + idx), "name": rstem, "source-0": sid, "position": "0", "start": "0", "length": str(30 * sr)})
+
+        ard_in = os.path.join(tmp, "demo.ardour")
+        ET.ElementTree(root).write(ard_in, encoding="utf-8", xml_declaration=True)
+        res = organize_project(ard_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["silence_stats"]["tracks_split"] == 3
+        out_root = ET.parse(res["output_path"]).getroot()
+        rgs = out_root.find("RouteGroups").findall("RouteGroup")
+        assert len(rgs) == 6
+        route_names = [r.attrib["name"] for r in out_root.find("Routes").findall("Route")]
+        assert "Kick" in route_names
+        # Verify <Routes> XML order is sorted by PresentationInfo/@order
+        orders = [int(r.find("PresentationInfo").attrib["order"]) for r in out_root.find("Routes").findall("Route")]
+        assert orders == sorted(orders)
+        pl_kick = [p for p in out_root.find("Playlists").findall("Playlist") if p.attrib["id"] == "pl2"][0]
+        regs = pl_kick.findall("Region")
+        assert len(regs) == 2 and regs[0].attrib["fade-in-active"] == "1" and regs[0].attrib["fade-out-active"] == "1"
+        assert int(regs[0].attrib["position"]) == 4 * sr and int(regs[0].attrib["length"]) == 10 * sr
+    print("[PASS] test_ardour (unnamed fallback + Routes reorder + silence split + fades)")
+
+
+def _verify_flp_organized(flp_path: str, expect_named_tracks: int = 33, expect_split: bool = True):
+    with open(flp_path, "rb") as f:
+        _, out_evs = fl._parse_flp_events(f.read())
+    c236 = sum(1 for eid, _ in out_evs if eid == fl._EV_INSERT_FLAGS)
+    c103 = struct.unpack("<H", next(pl for eid, pl in out_evs if eid == fl._EV_MIXER_COUNT))[0]
+    assert c103 == c236, f"c103={c103} != c236={c236}"
+
+    out_names = [fl._decode_fl_str(pl) for eid, pl in out_evs if eid == fl._EV_INSERT_NAME]
+    for bname in ("DRUM BUS", "BASS BUS", "GUITAR BUS", "KEY BUS", "STRINGS BUS", "FX BUS"):
+        assert bname in out_names, f"Missing {bname}"
+    assert "VOCAL" in out_names and "808 Kick" in out_names and "KICK" in out_names
+    assert out_names.index("KICK") < out_names.index("808 Kick")
+
+    chs = fl._extract_channels(out_evs)
+    assert len(chs) == 32
+    assert all(ch["tgt_ins"] > 0 for ch in chs)
+
+    arrs = fl._find_arrangements(out_evs)
+    assert len(arrs) == 1
+    tracks = arrs[0]["tracks"]
+    assert len(tracks) == 500
+
+    named = [t for t in tracks if t["name"]]
+    assert len(named) == expect_named_tracks
+    for i in range(expect_named_tracks):
+        assert tracks[i]["name"]
+    for i in range(expect_named_tracks, 500):
+        assert tracks[i]["name"] == ""
+        assert tracks[i]["data"][46] == 0
+
+    bus_names = ("DRUM BUS", "BASS BUS", "GUITAR BUS", "KEY BUS", "STRINGS BUS", "FX BUS")
+    bus_positions = [i for i, t in enumerate(tracks[:expect_named_tracks]) if t["name"] in bus_names]
+    assert len(bus_positions) == 6
+    for bi in bus_positions:
+        bname = tracks[bi]["name"]
+        assert tracks[bi]["data"][46] == 0
+        assert tracks[bi]["data"][61] == 1
+        assert tuple(tracks[bi]["data"][4:7]) == BUS_BY_NAME[bname].reaper_rgb
+
+    for idx_b, bi in enumerate(bus_positions):
+        bname = tracks[bi]["name"]
+        end_i = bus_positions[idx_b + 1] if idx_b + 1 < len(bus_positions) else expect_named_tracks - 1
+        for ci in range(bi + 1, end_i):
+            assert tracks[ci]["data"][46] == 1
+            assert tuple(tracks[ci]["data"][4:7]) == BUS_BY_NAME[bname].reaper_rgb
+
+    assert tracks[expect_named_tracks - 1]["name"] == "VOCAL"
+    assert tracks[expect_named_tracks - 1]["data"][46] == 0
+
+    pl_bytes = out_evs[arrs[0]["idx_233"]][1]
+    n_items = len(pl_bytes) // 80
+    assert len(pl_bytes) % 80 == 0
+    if expect_split:
+        assert n_items > 27, f"Expected split items > 27, got {n_items}"
+    else:
+        assert n_items == 27
+
+    drum_first_pos = {}
+    for r in range(n_items):
+        rec = pl_bytes[r * 80 : (r + 1) * 80]
+        pos_t = struct.unpack_from("<I", rec, 0)[0]
+        item_idx = struct.unpack_from("<H", rec, 6)[0]
+        rvidx = struct.unpack_from("<H", rec, 12)[0]
+        cid = struct.unpack_from("<I", rec, 32)[0]
+        fi_ms = struct.unpack_from("<f", rec, 36)[0]
+        fo_ms = struct.unpack_from("<f", rec, 44)[0]
+        tnum = 500 - rvidx
+        assert cid == r + 1
+        assert 1 <= tnum <= expect_named_tracks
+        tname = tracks[tnum - 1]["name"]
+        assert tname == chs[item_idx]["name"]
+        if expect_split and tname in ("KICK", "COMP KICK", "SNARE", "HIHAT", "OH", "ROOM"):
+            assert fi_ms > 0 and fo_ms > 0
+            # 130 BPM, 96 PPQ, 4/4 -> 1 Bar = 384 ticks
+            assert pos_t % 384 == 0, f"{tname} pos_t={pos_t} not aligned to 1 Bar (384 ticks)"
+            if tname not in drum_first_pos:
+                drum_first_pos[tname] = pos_t
+
+    if expect_split:
+        # All DRUM BUS members start at the EXACT same aligned tick!
+        assert len(set(drum_first_pos.values())) == 1, f"Drum starts not aligned: {drum_first_pos}"
+    return c103, n_items
+
+
+def test_flstudio():
+    real_flp = r"C:\Users\Admin\Documents\Image-Line\FL Studio\Projects\Test Daw Bus\Test Daw Bus.flp"
+    assert os.path.exists(real_flp), f"Missing {real_flp}"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_in = os.path.join(tmp, "Test Daw Bus.flp")
+        shutil.copy2(real_flp, tmp_in)
+        res = organize_project(tmp_in, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res["daw"] == "FL Studio (.flp)"
+        # Test Daw Bus.flp had factory default 130 BPM -> Option 1 auto-detects 67.0 BPM!
+        assert res["silence_stats"]["tempo_updated"] is True
+        assert res["silence_stats"]["bpm"] == 67.0
+        out_flp = res["output_path"]
+        with open(out_flp, "rb") as f:
+            _, chk_evs = fl._parse_flp_events(f.read())
+        bpm_val = struct.unpack("<I", next(pl for eid, pl in chk_evs if eid == fl._EV_BPM))[0] / 1000.0
+        assert abs(bpm_val - 67.0) < 0.05
+        c103, n_items = _verify_flp_organized(out_flp, expect_named_tracks=33, expect_split=True)
+
+        # Idempotency check on already-organized & split .flp (tempo already 67 -> preserved)
+        res2 = organize_project(out_flp, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+        assert res2["silence_stats"]["tempo_updated"] is False
+        c103_2, n_items_2 = _verify_flp_organized(res2["output_path"], expect_named_tracks=33, expect_split=True)
+        assert c103_2 == c103 and n_items_2 == n_items
+
+        edlan = r"C:\Program Files\Image-Line\FL Studio 2025\Data\Demo projects\Demo songs\Edlan & Ella Noël - Song For You.flp"
+        if os.path.exists(edlan):
+            tmp_ed = os.path.join(tmp, "Edlan.flp")
+            shutil.copy2(edlan, tmp_ed)
+            res_ed = organize_project(tmp_ed, color_children=True, group_vocals=False, overwrite=False, silence_cfg=SilenceConfig(enabled=True))
+            with open(res_ed["output_path"], "rb") as f:
+                _, ed_evs = fl._parse_flp_events(f.read())
+            ed_236 = sum(1 for eid, _ in ed_evs if eid == fl._EV_INSERT_FLAGS)
+            ed_103 = struct.unpack("<H", next(pl for eid, pl in ed_evs if eid == fl._EV_MIXER_COUNT))[0]
+            assert ed_103 == ed_236
+    print(f"[PASS] test_flstudio (auto-tempo 130->67 BPM + Playlist folders + Mixer + silence split {n_items} clips + Edlan demo)")
+
+
+def test_bpm_detection():
+    import glob
+    ad1 = r"C:\MIX\180 Degree Vitagen Remake\Audio"
+    if os.path.isdir(ad1):
+        bpm1, sc1 = detect_bpm_from_wavs(sorted(glob.glob(os.path.join(ad1, "*.wav"))))
+        assert bpm1 == 67.0, f"Expected 67.0 BPM for 180 Degree, got {bpm1}"
+    ad2 = r"C:\MIX\晴 (Vitagen Remake)\Audio"
+    if os.path.isdir(ad2):
+        bpm2, sc2 = detect_bpm_from_wavs(sorted(glob.glob(os.path.join(ad2, "*.wav"))))
+        assert bpm2 == 63.0, f"Expected 63.0 BPM for Haru, got {bpm2}"
+    print("[PASS] test_bpm_detection (180 Degree=67.0 BPM, Haru=63.0 BPM)")
+
+
+def test_multitrack_creation_all_8_daws():
+    # 1. Synthetic 8-stem multitrack across all 8 DAWs
+    with tempfile.TemporaryDirectory() as tmp:
+        stems_dir = os.path.join(tmp, "Audio")
+        out_dir = os.path.join(tmp, "Out")
+        os.makedirs(stems_dir)
+        sr = 8000
+        _write_test_wav(os.path.join(stems_dir, "Kick.wav"), sr, 30.0, [(5.2, 12.0), (20.1, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Snare.wav"), sr, 30.0, [(5.6, 11.8), (20.5, 25.8)])
+        _write_test_wav(os.path.join(stems_dir, "Bass.wav"), sr, 30.0, [(4.0, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Clean Guitar.wav"), sr, 30.0, [(4.0, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Piano.wav"), sr, 30.0, [(4.0, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Strings.wav"), sr, 30.0, [(4.0, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Riser FX.wav"), sr, 30.0, [(4.0, 26.0)])
+        _write_test_wav(os.path.join(stems_dir, "Lead Vocal.wav"), sr, 30.0, [(4.0, 26.0)])
+
+        all_targets = ["nuendo", "cubase", "flstudio", "dawproject", "reaper", "ableton", "waveform", "ardour"]
+        res = create_projects_from_multitrack(
+            [stems_dir],
+            all_targets,
+            out_dir=out_dir,
+            project_name="SynthSong",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=True, grid_snap="bar"),
+        )
+        assert len(res["outputs"]) == 8
+        for item in res["outputs"]:
+            assert os.path.isfile(item["output_path"]), f"Missing {item['output_path']}"
+            assert len(item["groups"]) >= 6
+            if item["daw"].startswith(("Nuendo", "Cubase")):
+                verify_nuendo_full(item["output_path"], expect_color_children=True, expect_silence_fades=False)
+                # Verify Kick has 2 bar-aligned events at 4.0s and 20.0s
+                _, cs = cn.load_rif2_chunks(item["output_path"])
+                arch = cs[3][3]
+                _, objs, _ = cn.parse_arch_objects(arch)
+                for m in [o for o in objs if o[4] == "MAudioTrackEvent"]:
+                    if cn.get_track_name(arch, objs, m) == "Kick":
+                        maes = [o for o in objs if m[2] <= o[0] and o[3] <= m[3] and o[4] == "MAudioEvent"]
+                        assert len(maes) == 2
+                        assert abs(struct.unpack(">d", arch[maes[0][2] + 2 : maes[0][2] + 10])[0] - 4.0) < 1e-3
+                        assert abs(struct.unpack(">d", arch[maes[1][2] + 2 : maes[1][2] + 10])[0] - 20.0) < 1e-3
+
+    # 2. Real 27-stem song (180 Degree Vitagen Remake\Audio) -> Nuendo + FL Studio + REAPER
+    real_audio = r"C:\MIX\180 Degree Vitagen Remake\Audio"
+    if os.path.isdir(real_audio):
+        with tempfile.TemporaryDirectory() as tmp2:
+            res_real = create_projects_from_multitrack(
+                [real_audio],
+                ["nuendo", "flstudio", "reaper"],
+                out_dir=tmp2,
+                project_name="Real180",
+                silence_cfg=SilenceConfig(enabled=True, grid_snap="bar"),
+            )
+            assert res_real["bpm"] == 67.0
+            assert res_real["wav_count"] == 27
+            npr_out = res_real["outputs"][0]["output_path"]
+            flp_out = res_real["outputs"][1]["output_path"]
+            verify_nuendo_full(npr_out, expect_color_children=True, expect_silence_fades=True)
+            with open(flp_out, "rb") as f:
+                _, f_evs = fl._parse_flp_events(f.read())
+            assert len(fl._extract_channels(f_evs)) == 27  # Clean 27 Audio Clips, no template clutter!
+            assert abs(struct.unpack("<I", next(pl for eid, pl in f_evs if eid == fl._EV_BPM))[0] / 1000.0 - 67.0) < 0.05
+
+    # 3. Custom Output Folder + Subfolder + Copy Audio (no files written into raw audio folder)
+    assert os.path.basename(get_default_projects_dir()) == "DAWBusOrganizer Projects"
+    assert resolve_multitrack_output_dir(r"C:\Out", r"C:\Raw", "MySong", create_subfolder=True).endswith(os.path.join("Out", "MySong"))
+    assert resolve_multitrack_output_dir(r"C:\Out\MySong", r"C:\Raw", "MySong", create_subfolder=True).endswith(os.path.join("Out", "MySong"))
+
+    with tempfile.TemporaryDirectory() as tmp3:
+        raw_stems = os.path.join(tmp3, "RawStems")
+        custom_root = os.path.join(tmp3, "ProjectsRoot")
+        os.makedirs(raw_stems)
+        _write_test_wav(os.path.join(raw_stems, "Kick.wav"), 8000, 12.0, [(2.0, 10.0)])
+        _write_test_wav(os.path.join(raw_stems, "Bass.wav"), 8000, 12.0, [(2.0, 10.0)])
+        _write_test_wav(os.path.join(raw_stems, "Clean Guitar.wav"), 8000, 12.0, [(2.0, 10.0)])
+        _write_test_wav(os.path.join(raw_stems, "Piano.wav"), 8000, 12.0, [(2.0, 10.0)])
+        _write_test_wav(os.path.join(raw_stems, "Strings.wav"), 8000, 12.0, [(2.0, 10.0)])
+        _write_test_wav(os.path.join(raw_stems, "Riser FX.wav"), 8000, 12.0, [(2.0, 10.0)])
+
+        res_cp = create_projects_from_multitrack(
+            [raw_stems],
+            ["nuendo", "flstudio", "reaper"],
+            out_dir=custom_root,
+            project_name="CleanOutput",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=True, grid_snap="bar"),
+            create_subfolder=True,
+            copy_audio=True,
+        )
+        expected_dir = os.path.join(custom_root, "CleanOutput")
+        assert res_cp["out_dir"] == expected_dir
+        assert res_cp["audio_copied"] is True
+        assert os.path.isfile(os.path.join(expected_dir, "Audio", "Kick.wav"))
+        assert os.path.isfile(os.path.join(expected_dir, "Audio", "Bass.wav"))
+        # Raw audio folder remains untouched (only the 6 original WAVs)
+        assert sorted(os.listdir(raw_stems)) == [
+            "Bass.wav",
+            "Clean Guitar.wav",
+            "Kick.wav",
+            "Piano.wav",
+            "Riser FX.wav",
+            "Strings.wav",
+        ]
+
+        npr_cp = res_cp["outputs"][0]["output_path"]
+        flp_cp = res_cp["outputs"][1]["output_path"]
+        rpp_cp = res_cp["outputs"][2]["output_path"]
+
+        verify_nuendo_full(npr_cp, expect_color_children=True, expect_silence_fades=False)
+        with open(npr_cp, "rb") as f:
+            npr_bytes = f.read()
+        assert b"CleanOutput" in npr_bytes and b"Audio" in npr_bytes
+
+        with open(rpp_cp, "r", encoding="utf-8") as f:
+            rpp_txt = f.read()
+        assert os.path.join("CleanOutput", "Audio", "Kick.wav") in rpp_txt or "CleanOutput/Audio/Kick.wav" in rpp_txt
+
+        with open(flp_cp, "rb") as f:
+            _, cp_evs = fl._parse_flp_events(f.read())
+        fl_paths = [
+            fl._decode_fl_str(pl)
+            for eid, pl in cp_evs
+            if eid == fl._EV_CHANNEL_SAMPLE_PATH
+        ]
+        assert any("CleanOutput" in p and "Audio" in p for p in fl_paths), f"FL paths did not reference copied Audio dir: {fl_paths}"
+
+    print("[PASS] test_multitrack_creation_all_8_daws (all 8 DAWs + real 27-stem 67 BPM + custom out_dir/subfolder/copy_audio)")
+
+
+def test_studio_one_and_protools():
+    with tempfile.TemporaryDirectory() as tmp:
+        song_in = os.path.join(tmp, "demo.song")
+        song_xml = b'<Song><AudioTrack name="Kick"/><AudioTrack name="Vocal"/></Song>'
+        with zipfile.ZipFile(song_in, "w") as zf:
+            zf.writestr("Song/song.xml", song_xml)
+        try:
+            organize_project(song_in)
+            raise AssertionError("Expected UnsupportedDAWError for .song")
+        except UnsupportedDAWError as exc:
+            assert "DAWproject" in str(exc) and "Kick" in str(exc)
+
+        ptx_in = os.path.join(tmp, "demo.ptx")
+        with open(ptx_in, "wb") as f:
+            f.write(b"PTX")
+        try:
+            organize_project(ptx_in)
+            raise AssertionError("Expected UnsupportedDAWError for .ptx")
+        except UnsupportedDAWError as exc:
+            assert "PTSL" in str(exc)
+
+        pt_txt = os.path.join(tmp, "session.txt")
+        with open(pt_txt, "w", encoding="utf-8") as f:
+            f.write("SESSION NAME:\tDemo\nTRACK NAME:\tKick (Stereo)\nTRACK NAME:\tBass (Mono)\nTRACK NAME:\tLead Vocal (Stereo)\n")
+        res = organize_project(pt_txt)
+        assert res["daw"] == "Pro Tools (Session Info .txt)"
+        assert "DRUM BUS" in res["groups"] and "BASS BUS" in res["groups"]
+    print("[PASS] test_studio_one_and_protools")
+
+
+def test_bus_overrides_and_inspector():
+    import json
+    import subprocess
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stems = os.path.join(tmp, "Audio")
+        out_dir = os.path.join(tmp, "ProjOut")
+        os.makedirs(stems)
+        _write_test_wav(os.path.join(stems, "Kick.wav"), 8000, 10.0, [(2.0, 8.0)])
+        _write_test_wav(os.path.join(stems, "Riser FX.wav"), 8000, 10.0, [(2.0, 8.0)])
+        _write_test_wav(os.path.join(stems, "Bass.wav"), 8000, 10.0, [(2.0, 8.0)])
+
+        mt_info = inspect_multitrack_inputs([stems])
+        assert mt_info["wav_count"] == 3
+        assert len(mt_info["tracks"]) == 3
+
+        overrides = {"Riser FX": "KEY BUS", "Kick": "BASS BUS"}
+        with bus_override_scope(overrides):
+            res = create_projects_from_multitrack(
+                [stems],
+                ["nuendo", "flstudio", "reaper"],
+                out_dir=out_dir,
+                project_name="OverrideTest",
+                bpm_override=120.0,
+                silence_cfg=SilenceConfig(enabled=False),
+            )
+        for item in res["outputs"]:
+            assert any("Riser FX" in t for t in item["groups"].get("KEY BUS", [])), f"Expected Riser FX in KEY BUS for {item['daw']}: {item['groups']}"
+            assert any("Kick" in t for t in item["groups"].get("BASS BUS", [])), f"Expected Kick in BASS BUS for {item['daw']}: {item['groups']}"
+
+        # Inspect generated projects across formats
+        for item in res["outputs"]:
+            insp = inspect_daw_project(item["output_path"])
+            assert insp["bpm"] is not None and abs(insp["bpm"] - 120.0) < 0.1
+            assert len(insp["tracks"]) == 3
+
+        # Inspect real Nuendo / FL Studio projects if present
+        real_npr = r"C:\MIX\180 Degree Vitagen Remake\180 Degree Vitagen Remake.npr"
+        if os.path.isfile(real_npr):
+            insp_npr = inspect_daw_project(real_npr)
+            assert insp_npr["daw"] == "Nuendo (.npr)" and len(insp_npr["tracks"]) >= 25
+
+        # Smoke test engine_cli.py JSON output
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(root_dir, "engine_cli.py"), "ptsl-status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert parsed["ok"] is True and "PTSL" in parsed["data"]["guidance"]
+
+    print("[PASS] test_bus_overrides_and_inspector")
+
+
+if __name__ == "__main__":
+    test_bpm_detection()
+    test_nuendo()
+    test_dawproject()
+    test_ableton()
+    test_reaper()
+    test_waveform()
+    test_ardour()
+    test_flstudio()
+    test_multitrack_creation_all_8_daws()
+    test_studio_one_and_protools()
+    test_bus_overrides_and_inspector()
+    print("\nALL EXPANDED TESTS PASSED!")
