@@ -52,56 +52,54 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
 
       <section className="st-group">
         <h3 className="st-group-title">{isVi ? "Thiết lập Tempo" : "Tempo Configuration"}</h3>
-        <ToggleSettingRow
-          id="autoTempo"
-          label={
-            isVi
-              ? "Tự động đo BPM khi Project đang ở tempo mặc định (120 / 130 BPM)"
-              : "Auto-detect tempo when project is at factory default (120 / 130 BPM)"
-          }
-          description={
-            isVi
-              ? "Khi project chưa cài tempo thật (còn 120/130 BPM), Porgan tự phân tích WAV để cập nhật tempo chính xác."
-              : "Automatically analyzes WAV stems to determine song tempo when the source project still uses 120 or 130 BPM."
-          }
-          checked={s.auto_tempo}
-          highlighted={highlightedId === "autoTempo"}
-          onChange={(v) => onUpdateSilence({ auto_tempo: v }, true)}
-        />
+        <div className="st-param-grid-2">
+          <ToggleSettingRow
+            id="autoTempo"
+            label={isVi ? "Tự đo BPM (khi ở 120 / 130)" : "Auto-detect BPM (120 / 130)"}
+            description={
+              isVi
+                ? "Tự đo BPM từ WAV khi project đang ở tempo mặc định 120 hoặc 130 BPM."
+                : "Detects BPM from WAV stems when project is at factory default 120/130 BPM."
+            }
+            checked={s.auto_tempo}
+            highlighted={highlightedId === "autoTempo"}
+            onChange={(v) => onUpdateSilence({ auto_tempo: v }, true)}
+          />
 
-        <SettingRow
-          id="bpmOverride"
-          label={isVi ? "Ghi đè BPM thủ công" : "Manual BPM override"}
-          unit="20–300 BPM"
-          description={
-            isVi
-              ? "Nhập số thập phân (VD: 92.5 hoặc 128). Để trống để dùng tempo của Project hoặc kết quả đo tự động."
-              : "Supports decimal BPM values (e.g. 92.5 or 128). Leave blank to use Project or Detected tempo."
-          }
-          error={bpmCheck.error}
-          highlighted={highlightedId === "bpmOverride"}
-        >
-          <div className="st-inline-actions">
-            <input
-              type="text"
-              inputMode="decimal"
-              className={`win-input st-num-input ${bpmCheck.error ? "invalid" : ""}`}
-              aria-label="Manual BPM override"
-              placeholder={isVi ? "Tự động" : "Auto"}
-              value={s.bpm_override}
-              onChange={(e) => onUpdateSilence({ bpm_override: e.target.value }, false)}
-            />
-            {s.bpm_override.trim() !== "" && (
-              <button
-                type="button"
-                className="win-btn compact"
-                onClick={() => onUpdateSilence({ bpm_override: "" }, true)}
-              >
-                {isVi ? "Dùng tempo tự động/project" : "Use detected/project tempo"}
-              </button>
-            )}
-          </div>
-        </SettingRow>
+          <SettingRow
+            id="bpmOverride"
+            label={isVi ? "BPM thủ công" : "Manual BPM"}
+            unit="20–300"
+            description={
+              isVi
+                ? "Hỗ trợ số thập phân (VD 92.5). Để trống để dùng tempo tự động/project."
+                : "Supports decimals (e.g. 92.5). Leave blank to use Project or Detected tempo."
+            }
+            error={bpmCheck.error}
+            highlighted={highlightedId === "bpmOverride"}
+          >
+            <div className="st-inline-actions">
+              <input
+                type="text"
+                inputMode="decimal"
+                className={`win-input st-num-input ${bpmCheck.error ? "invalid" : ""}`}
+                aria-label="Manual BPM override"
+                placeholder={isVi ? "Tự động" : "Auto"}
+                value={s.bpm_override}
+                onChange={(e) => onUpdateSilence({ bpm_override: e.target.value }, false)}
+              />
+              {s.bpm_override.trim() !== "" && (
+                <button
+                  type="button"
+                  className="win-btn compact"
+                  onClick={() => onUpdateSilence({ bpm_override: "" }, true)}
+                >
+                  {isVi ? "Xóa" : "Clear"}
+                </button>
+              )}
+            </div>
+          </SettingRow>
+        </div>
       </section>
     </div>
   );

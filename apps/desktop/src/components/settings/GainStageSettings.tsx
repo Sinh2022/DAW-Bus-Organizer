@@ -19,107 +19,104 @@ export const GainStageSettings: React.FC<GainStageSettingsProps> = ({
   const errs = validateGainStageConfig(g);
 
   const gsWarnTip = isVi
-    ? "Auto Gain-Staging chỉ điều chỉnh Clip Gain chuẩn bị trước khi mix (pre-mix), không phải mastering limiter và không thay thế cân bằng fader."
-    : "Auto Gain-Staging adjusts pre-mix Clip Gain only. It is not a mastering limiter or a substitute for mix balancing.";
+    ? "Chỉ điều chỉnh Clip Gain chuẩn bị trước khi mix (pre-mix), không thay thế limiter hay cân bằng fader."
+    : "Adjusts pre-mix Clip Gain only; not a mastering limiter or mix-balance substitute.";
 
   return (
     <div className="st-cat-stack">
       <section className="st-group" data-setting-id="gainstageBasic">
         <div className="st-row-label-line">
-          <h3 className="st-group-title">{isVi ? "Tham số cơ bản" : "Basic Gain-Staging Defaults"}</h3>
+          <h3 className="st-group-title">{isVi ? "Tham số chuẩn hóa" : "Targets & Window"}</h3>
           <span className="st-help-tip" tabIndex={0} aria-label={gsWarnTip} data-tip={gsWarnTip}>
             ?
           </span>
         </div>
 
-        <SettingRow
-          label={isVi ? "Mục tiêu độ lớn trung bình (0 VU)" : "Average level target (0 VU)"}
-          unit="LUFS (-36 to -6)"
-          description={
-            isVi
-              ? "Mục tiêu Integrated Loudness cho các nhạc cụ bền tiếng (Bass, Piano, Pad, Vocal, Strings). Chuẩn analog 0 VU = -18 LUFS."
-              : "Target Integrated Loudness for sustained tracks (Bass, Piano, Pads, Vocals, Strings). Classic 0 VU calibration = -18 LUFS."
-          }
-          error={errs.target_lufs}
-          highlighted={highlightedId === "gainstageBasic"}
-        >
-          <SafeNumberInput
-            value={g.target_lufs}
-            min={-36}
-            max={-6}
-            step={0.5}
-            ariaLabel="Target LUFS"
-            onCommit={(v) => onUpdateGainStage({ target_lufs: v }, false)}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={isVi ? "Mục tiêu đỉnh transient (Peak)" : "Transient peak target"}
-          unit="dBFS (-24 to 0)"
-          description={
-            isVi
-              ? "Mục tiêu Sample Peak cho nhạc cụ gõ/transient mạnh (Kick, Snare, Hi-hat, Percussion). Mặc định -8 dBFS."
-              : "Sample peak target for percussive/transient tracks (Kick, Snare, Hi-hat, Percussion). Default is -8 dBFS."
-          }
-          error={errs.target_peak_db || errs.peak_ceiling_relation}
-        >
-          <SafeNumberInput
-            value={g.target_peak_db}
-            min={-24}
-            max={0}
-            step={0.5}
-            ariaLabel="Transient peak target dBFS"
-            onCommit={(v) => onUpdateGainStage({ target_peak_db: v }, false)}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={isVi ? "Trần giới hạn đỉnh (Peak Ceiling)" : "Peak ceiling"}
-          unit="dBFS (-12 to 0)"
-          description={
-            isVi
-              ? "Giới hạn an toàn tối đa cho mọi đoạn sau khi cộng/trừ Clip Gain để tránh clipping. Không được nhỏ hơn Transient peak target."
-              : "Maximum allowed sample peak after applying clip gain to prevent clipping. Must be greater than or equal to Transient peak target."
-          }
-          error={errs.peak_ceiling_db || errs.peak_ceiling_relation}
-        >
-          <SafeNumberInput
-            value={g.peak_ceiling_db}
-            min={-12}
-            max={0}
-            step={0.5}
-            ariaLabel="Peak ceiling dBFS"
-            onCommit={(v) => onUpdateGainStage({ peak_ceiling_db: v }, false)}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={isVi ? "Cửa sổ đo (Measurement Window)" : "Measurement window"}
-          description={
-            isVi
-              ? "Chia đoạn đo theo 8 Bar, 4 Bar hoặc cả Section (0 = Full Section)."
-              : "Subdivide each song section into 8-bar, 4-bar, or Full Section (0) measurement windows."
-          }
-          error={errs.window_bars}
-        >
-          <select
-            className="win-select"
-            aria-label="Measurement window"
-            value={g.window_bars}
-            onChange={(e) => onUpdateGainStage({ window_bars: Number(e.target.value) }, true)}
+        <div className="st-param-grid-2">
+          <SettingRow
+            label="0 VU Target"
+            unit="LUFS"
+            description={
+              isVi
+                ? "Mục tiêu Integrated Loudness cho track bền tiếng (chuẩn 0 VU = -18 LUFS)."
+                : "Integrated Loudness target for sustained tracks (0 VU = -18 LUFS)."
+            }
+            error={errs.target_lufs}
+            highlighted={highlightedId === "gainstageBasic"}
           >
-            <option value={8}>{isVi ? "8 Bar (Pattern)" : "8 Bars (Pattern)"}</option>
-            <option value={4}>{isVi ? "4 Bar" : "4 Bars"}</option>
-            <option value={0}>{isVi ? "0 = Cả Section (Full Section)" : "0 = Full Section"}</option>
-          </select>
-        </SettingRow>
+            <SafeNumberInput
+              value={g.target_lufs}
+              min={-36}
+              max={-6}
+              step={0.5}
+              ariaLabel="Target LUFS"
+              onCommit={(v) => onUpdateGainStage({ target_lufs: v }, false)}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label="Transient Peak"
+            unit="dBFS"
+            description={
+              isVi
+                ? "Mục tiêu Sample Peak cho nhạc cụ gõ/transient mạnh (Drum, Perc)."
+                : "Sample peak target for percussive/transient tracks (Drum, Perc)."
+            }
+            error={errs.target_peak_db || errs.peak_ceiling_relation}
+          >
+            <SafeNumberInput
+              value={g.target_peak_db}
+              min={-24}
+              max={0}
+              step={0.5}
+              ariaLabel="Transient peak target dBFS"
+              onCommit={(v) => onUpdateGainStage({ target_peak_db: v }, false)}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label="Peak Ceiling"
+            unit="dBFS"
+            description={
+              isVi
+                ? "Trần an toàn tối đa sau cộng/trừ Clip Gain (phải ≥ Transient Peak)."
+                : "Safety peak ceiling after clip gain (must be ≥ Transient Peak)."
+            }
+            error={errs.peak_ceiling_db || errs.peak_ceiling_relation}
+          >
+            <SafeNumberInput
+              value={g.peak_ceiling_db}
+              min={-12}
+              max={0}
+              step={0.5}
+              ariaLabel="Peak ceiling dBFS"
+              onCommit={(v) => onUpdateGainStage({ peak_ceiling_db: v }, false)}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={isVi ? "Cửa sổ đo" : "Window"}
+            error={errs.window_bars}
+          >
+            <select
+              className="win-select"
+              aria-label="Measurement window"
+              value={g.window_bars}
+              onChange={(e) => onUpdateGainStage({ window_bars: Number(e.target.value) }, true)}
+            >
+              <option value={8}>8 Bars</option>
+              <option value={4}>4 Bars</option>
+              <option value={0}>{isVi ? "0 = Cả Section" : "0 = Full Section"}</option>
+            </select>
+          </SettingRow>
+        </div>
 
         <ToggleSettingRow
-          label={isVi ? "Chống cắt giữa nốt ngân (Phrase-Safe)" : "Protect sustained phrases (Phrase-Safe)"}
+          label={isVi ? "Chống cắt giữa nốt (Phrase-Safe)" : "Phrase-Safe"}
           description={
             isVi
-              ? "Dịch điểm cắt sang khoảng thở tự nhiên hoặc giữ nguyên câu nhạc nếu nốt ngân liên tục."
-              : "Shifts split points to natural breaths/dips or holds continuous sustained phrases together without mid-note cuts."
+              ? "Dịch điểm cắt sang khoảng thở tự nhiên hoặc giữ câu ngân dài không bị cắt đôi."
+              : "Shifts cuts to natural breaths/dips and keeps continuous phrases unbroken."
           }
           checked={g.phrase_safe}
           onChange={(v) => onUpdateGainStage({ phrase_safe: v }, true)}
@@ -127,70 +124,72 @@ export const GainStageSettings: React.FC<GainStageSettingsProps> = ({
       </section>
 
       <AdvancedExpander
-        title={isVi ? "Tham số nâng cao (Gain-Staging)" : "Advanced Gain-Staging Parameters"}
+        title={isVi ? "Nâng cao" : "Advanced"}
         summary={`Min Δ ${g.min_gain_diff_db} dB • Hold ${g.phrase_hold_diff_db} dB • Fade ${g.fade_ms} ms`}
       >
-        <SettingRow
-          id="gainstageAdvanced"
-          label={isVi ? "Chênh lệch Gain tối thiểu (min_gain_diff_db)" : "Minimum gain change (min_gain_diff_db)"}
-          unit="dB (0–12)"
-          description={
-            isVi
-              ? "Hai đoạn liền kề có chênh lệch nhỏ hơn ngưỡng này sẽ được gộp lại, tránh cắt clip vụn không cần thiết."
-              : "Adjacent segments with gain differences smaller than this threshold are merged to avoid unnecessary clip splits."
-          }
-          error={errs.min_gain_diff_db}
-          highlighted={highlightedId === "gainstageAdvanced"}
-        >
-          <SafeNumberInput
-            value={g.min_gain_diff_db}
-            min={0}
-            max={12}
-            step={0.5}
-            ariaLabel="Minimum gain change dB"
-            onCommit={(v) => onUpdateGainStage({ min_gain_diff_db: v }, false)}
-          />
-        </SettingRow>
+        <div className="st-param-grid-3">
+          <SettingRow
+            id="gainstageAdvanced"
+            label="Min Gain Δ"
+            unit="dB"
+            description={
+              isVi
+                ? "Gộp các đoạn liền kề có chênh lệch nhỏ hơn ngưỡng này (min_gain_diff_db)."
+                : "Merges adjacent segments below this dB delta (min_gain_diff_db)."
+            }
+            error={errs.min_gain_diff_db}
+            highlighted={highlightedId === "gainstageAdvanced"}
+          >
+            <SafeNumberInput
+              value={g.min_gain_diff_db}
+              min={0}
+              max={12}
+              step={0.5}
+              ariaLabel="Minimum gain change dB"
+              onCommit={(v) => onUpdateGainStage({ min_gain_diff_db: v }, false)}
+            />
+          </SettingRow>
 
-        <SettingRow
-          label={isVi ? "Ngưỡng giữ câu ngân (phrase_hold_diff_db)" : "Phrase hold threshold (phrase_hold_diff_db)"}
-          unit="dB (0–18)"
-          description={
-            isVi
-              ? "Khi bật Phrase-Safe, các câu nhạc ngân liên tục sẽ không bị cắt đôi nếu chênh lệch dB nhỏ hơn ngưỡng này."
-              : "When Phrase-Safe is enabled, unbroken sustained phrases are merged across boundaries unless gain differs by at least this amount."
-          }
-          error={errs.phrase_hold_diff_db}
-        >
-          <SafeNumberInput
-            value={g.phrase_hold_diff_db}
-            min={0}
-            max={18}
-            step={0.5}
-            ariaLabel="Phrase hold threshold dB"
-            onCommit={(v) => onUpdateGainStage({ phrase_hold_diff_db: v }, false)}
-          />
-        </SettingRow>
+          <SettingRow
+            label="Phrase Hold Δ"
+            unit="dB"
+            description={
+              isVi
+                ? "Khi bật Phrase-Safe, giữ liền câu ngân nếu chênh lệch nhỏ hơn ngưỡng này."
+                : "Holds continuous phrases together unless gain delta exceeds this threshold."
+            }
+            error={errs.phrase_hold_diff_db}
+          >
+            <SafeNumberInput
+              value={g.phrase_hold_diff_db}
+              min={0}
+              max={18}
+              step={0.5}
+              ariaLabel="Phrase hold threshold dB"
+              onCommit={(v) => onUpdateGainStage({ phrase_hold_diff_db: v }, false)}
+            />
+          </SettingRow>
 
-        <SettingRow
-          label={isVi ? "Fade tại điểm cắt Clip Gain (fade_ms)" : "Clip boundary fade (fade_ms)"}
-          unit="ms (0–200)"
-          description={
-            isVi
-              ? "Tạo micro-fade chống click tại ranh giới hai clip có mức Gain khác nhau (kết hợp bắt điểm zero-crossing)."
-              : "Anti-click fade applied at internal gain-stage split boundaries (combined with zero-crossing snap). Set 0 to disable."
-          }
-          error={errs.fade_ms}
-        >
-          <SafeNumberInput
-            value={g.fade_ms}
-            min={0}
-            max={200}
-            step={1}
-            ariaLabel="Clip boundary fade ms"
-            onCommit={(v) => onUpdateGainStage({ fade_ms: v }, false)}
-          />
-        </SettingRow>
+          <SettingRow
+            label="Boundary Fade"
+            unit="ms"
+            description={
+              isVi
+                ? "Micro-fade chống click tại điểm chia clip Gain (0 để tắt)."
+                : "Anti-click fade at internal clip-gain boundaries (0 disables)."
+            }
+            error={errs.fade_ms}
+          >
+            <SafeNumberInput
+              value={g.fade_ms}
+              min={0}
+              max={200}
+              step={1}
+              ariaLabel="Clip boundary fade ms"
+              onCommit={(v) => onUpdateGainStage({ fade_ms: v }, false)}
+            />
+          </SettingRow>
+        </div>
       </AdvancedExpander>
     </div>
   );

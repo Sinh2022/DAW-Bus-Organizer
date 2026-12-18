@@ -126,31 +126,28 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
           )}
         </div>
 
-        <ToggleSettingRow
-          id="mtCreateSubfolder"
-          label={isVi ? "Tạo thư mục con theo tên Project" : "Create a project-named subfolder"}
-          description={
-            isVi
-              ? "Tự động tạo thư mục riêng bằng tên bài hát đã làm sạch ký tự đặc biệt."
-              : "Creates a dedicated folder using the sanitized project name inside the output folder."
-          }
-          checked={settings.mtCreateSubfolder}
-          highlighted={highlightedId === "mtCreateSubfolder"}
-          onChange={(v) => onUpdateSettings({ mtCreateSubfolder: v })}
-        />
+        <div className="st-param-grid-2">
+          <ToggleSettingRow
+            id="mtCreateSubfolder"
+            label={isVi ? "Tạo thư mục con theo tên Project" : "Create project subfolder"}
+            checked={settings.mtCreateSubfolder}
+            highlighted={highlightedId === "mtCreateSubfolder"}
+            onChange={(v) => onUpdateSettings({ mtCreateSubfolder: v })}
+          />
 
-        <ToggleSettingRow
-          id="mtCopyAudio"
-          label={isVi ? "Sao chép file WAV vào thư mục Audio/ của Project" : "Copy WAV files into the project Audio/ folder"}
-          description={
-            isVi
-              ? "Giúp Project tự chứa độc lập khi chuyển sang máy khác (tốn thêm dung lượng đĩa). Không bao giờ xóa hay di chuyển file WAV gốc."
-              : "Copies stems into Audio/ so the project is self-contained and portable (uses extra disk space). Source WAV files are never moved or deleted; copied count and bytes are verified."
-          }
-          checked={settings.mtCopyAudio}
-          highlighted={highlightedId === "mtCopyAudio"}
-          onChange={(v) => onUpdateSettings({ mtCopyAudio: v })}
-        />
+          <ToggleSettingRow
+            id="mtCopyAudio"
+            label={isVi ? "Copy WAV vào thư mục Audio/" : "Copy WAVs to Audio/"}
+            description={
+              isVi
+                ? "Sao chép stem vào Audio/ để Project tự chứa độc lập (không xóa/di chuyển file gốc)."
+                : "Copies stems into Audio/ for self-contained portability without moving or deleting originals."
+            }
+            checked={settings.mtCopyAudio}
+            highlighted={highlightedId === "mtCopyAudio"}
+            onChange={(v) => onUpdateSettings({ mtCopyAudio: v })}
+          />
+        </div>
       </section>
 
       <section className="st-group">
@@ -181,9 +178,11 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
                   />
                   <span className="st-daw-name">{daw.name}</span>
                   <span className="st-daw-ext">{daw.ext}</span>
-                  <span className={`st-cap-pill ${isPartial ? "partial" : "full"}`}>
-                    {isPartial ? "Partial" : "Full"}
-                  </span>
+                  {isPartial && (
+                    <span className="st-cap-pill partial" title={daw.limitationNote}>
+                      Partial
+                    </span>
+                  )}
                 </div>
               </label>
             );

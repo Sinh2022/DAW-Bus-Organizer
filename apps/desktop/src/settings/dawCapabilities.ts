@@ -21,7 +21,7 @@ export interface DawCapabilityEntry {
 export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
   {
     id: "nuendo",
-    name: "Steinberg Nuendo",
+    name: "Nuendo",
     ext: ".npr",
     writable: true,
     inspect: "full",
@@ -37,7 +37,7 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
   },
   {
     id: "cubase",
-    name: "Steinberg Cubase",
+    name: "Cubase",
     ext: ".cpr",
     writable: true,
     inspect: "full",
@@ -70,7 +70,7 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
   },
   {
     id: "dawproject",
-    name: "DAWproject (Studio One 6.5+ / Bitwig)",
+    name: "DAWproject",
     ext: ".dawproject",
     writable: true,
     inspect: "full",
@@ -82,11 +82,11 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
     silenceFades: "full",
     markersWrite: "full",
     gainStage: "full",
-    summary: "Open XML standard with Bus groups, routing, colors, tempo, native fades, markers, and clip gain.",
+    summary: "Studio One 6.5+ / Bitwig open XML format with Bus groups, routing, colors, tempo, fades, markers, clip gain.",
   },
   {
     id: "reaper",
-    name: "Cockos REAPER",
+    name: "REAPER",
     ext: ".rpp",
     writable: true,
     inspect: "full",
@@ -118,7 +118,7 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
   },
   {
     id: "waveform",
-    name: "Tracktion Waveform",
+    name: "Waveform",
     ext: ".tracktionedit",
     writable: true,
     inspect: "full",
@@ -134,7 +134,7 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
   },
   {
     id: "ardour",
-    name: "Ardour / Harrison Mixbus",
+    name: "Ardour",
     ext: ".ardour",
     writable: true,
     inspect: "full",
@@ -146,11 +146,11 @@ export const DAW_CAPABILITIES: DawCapabilityEntry[] = [
     silenceFades: "full",
     markersWrite: "full",
     gainStage: "full",
-    summary: "RouteGroups, Bus routing, colors, tempo, region fades, locations, and region envelope/gain.",
+    summary: "Ardour / Mixbus RouteGroups, Bus routing, colors, tempo, region fades, locations, and region gain.",
   },
   {
     id: "studio_one_song",
-    name: "Studio One Legacy (.song)",
+    name: "Studio One",
     ext: ".song",
     writable: false,
     inspect: "read_only",

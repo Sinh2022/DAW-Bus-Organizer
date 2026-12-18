@@ -41,15 +41,11 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
         <h3 className="st-group-title">{isVi ? "Chính sách ghi đè & Sao lưu" : "Overwrite & Backup Policy"}</h3>
         <ToggleSettingRow
           id="overwriteExisting"
-          label={
-            isVi
-              ? "Ghi đè trực tiếp file project gốc (kèm sao lưu .bak)"
-              : "Overwrite original project file (with verified .bak backup)"
-          }
+          label={isVi ? "Ghi đè file project gốc (.bak)" : "Overwrite original project (.bak)"}
           description={
             isVi
-              ? "Chỉ áp dụng cho thao tác Sắp xếp Project có sẵn. Nếu tạo hoặc kiểm tra .bak thất bại, Porgan sẽ tự động hủy thao tác ghi đè."
-              : "Applies only to Organize Existing Project. Porgan verifies <project>.bak exists and is readable before replacing the original, and aborts immediately if backup fails."
+              ? "Chỉ áp dụng cho Organize Existing. Kiểm tra .bak trước khi ghi đè và hủy nếu sao lưu lỗi."
+              : "Applies to Organize Existing only. Verifies .bak backup before replacing original and aborts on failure."
           }
           checked={settings.overwriteExisting}
           dangerHint

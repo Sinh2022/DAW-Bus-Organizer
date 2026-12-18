@@ -5,16 +5,30 @@ interface CompatibilitySettingsProps {
   lang: string;
 }
 
-const STATUS_LABEL: Record<CapabilityStatus, string> = {
-  full: "Full",
-  partial: "Partial",
-  read_only: "Read-only",
-  unsupported: "Unsupported",
+const CapCell: React.FC<{ status: CapabilityStatus }> = ({ status }) => {
+  if (status === "full") {
+    return (
+      <span className="st-cap-check" title="Full support">
+        ✓
+      </span>
+    );
+  }
+  if (status === "partial") {
+    return (
+      <span className="st-cap-pill partial" title="Partial support">
+        Partial
+      </span>
+    );
+  }
+  if (status === "read_only") {
+    return (
+      <span className="st-cap-pill read_only" title="Read-only inspection">
+        Read
+      </span>
+    );
+  }
+  return <span className="st-cap-dash" title="Unsupported">—</span>;
 };
-
-const CapPill: React.FC<{ status: CapabilityStatus }> = ({ status }) => (
-  <span className={`st-cap-pill ${status}`}>{STATUS_LABEL[status]}</span>
-);
 
 export const CompatibilitySettings: React.FC<CompatibilitySettingsProps> = ({ lang }) => {
   const isVi = lang === "vi-VN";
@@ -31,27 +45,27 @@ export const CompatibilitySettings: React.FC<CompatibilitySettingsProps> = ({ la
               <th>Bus</th>
               <th>{isVi ? "Màu" : "Color"}</th>
               <th>Tempo</th>
-              <th>{isVi ? "Cắt/Fade" : "Silence"}</th>
+              <th>{isVi ? "Cắt" : "Silence"}</th>
               <th>Markers</th>
-              <th>Gain-Stage</th>
+              <th>Gain</th>
             </tr>
           </thead>
           <tbody>
             {DAW_CAPABILITIES.map((d) => (
               <tr key={d.id}>
-                <td>
-                  <div className="st-compat-name">{d.name}</div>
-                  <div className="st-compat-ext">{d.ext}</div>
+                <td className="st-compat-daw-cell">
+                  <span className="st-compat-name">{d.name}</span>
+                  <span className="st-compat-ext">{d.ext}</span>
                 </td>
-                <td><CapPill status={d.inspect} /></td>
-                <td><CapPill status={d.organize} /></td>
-                <td><CapPill status={d.createMultitrack} /></td>
-                <td><CapPill status={d.busRouting} /></td>
-                <td><CapPill status={d.colorSync} /></td>
-                <td><CapPill status={d.tempoWrite} /></td>
-                <td><CapPill status={d.silenceFades} /></td>
-                <td><CapPill status={d.markersWrite} /></td>
-                <td><CapPill status={d.gainStage} /></td>
+                <td><CapCell status={d.inspect} /></td>
+                <td><CapCell status={d.organize} /></td>
+                <td><CapCell status={d.createMultitrack} /></td>
+                <td><CapCell status={d.busRouting} /></td>
+                <td><CapCell status={d.colorSync} /></td>
+                <td><CapCell status={d.tempoWrite} /></td>
+                <td><CapCell status={d.silenceFades} /></td>
+                <td><CapCell status={d.markersWrite} /></td>
+                <td><CapCell status={d.gainStage} /></td>
               </tr>
             ))}
           </tbody>
