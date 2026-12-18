@@ -1,6 +1,6 @@
 import React from "react";
 import { AppSettings } from "../../types";
-import { ToggleSettingRow } from "./SettingRow";
+import { HelpTooltip, ToggleSettingRow } from "./SettingRow";
 
 interface ProjectSafetySettingsProps {
   settings: AppSettings;
@@ -32,9 +32,7 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
             ? "Chế độ An toàn: Xuất bản sao _Organized, giữ nguyên file gốc"
             : "Safe mode: Writes _Organized copy, keeps original intact"}
         </span>
-        <span className="st-help-tip" tabIndex={0} aria-label={safetyTip} data-tip={safetyTip}>
-          ?
-        </span>
+        <HelpTooltip text={safetyTip} />
       </div>
 
       <section className="st-group">

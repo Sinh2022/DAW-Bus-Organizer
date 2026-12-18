@@ -1,7 +1,7 @@
 import React from "react";
 import { validateBpmOverride } from "../../settings/settingsValidation";
 import { AppSettings, SilenceConfigState } from "../../types";
-import { SettingRow, ToggleSettingRow } from "./SettingRow";
+import { HelpTooltip, SettingRow, ToggleSettingRow } from "./SettingRow";
 
 interface TempoSettingsProps {
   settings: AppSettings;
@@ -45,9 +45,7 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
             {effectiveValue !== null ? ` (${effectiveValue} BPM)` : ""}
           </strong>
         </span>
-        <span className="st-help-tip" tabIndex={0} aria-label={precedenceTip} data-tip={precedenceTip}>
-          ?
-        </span>
+        <HelpTooltip text={precedenceTip} />
       </div>
 
       <section className="st-group">

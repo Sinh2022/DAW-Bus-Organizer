@@ -1,7 +1,7 @@
 import React from "react";
 import { validateGainStageConfig } from "../../settings/settingsValidation";
 import { AppSettings, GainStageConfigState } from "../../types";
-import { AdvancedExpander, SafeNumberInput, SettingRow, ToggleSettingRow } from "./SettingRow";
+import { AdvancedExpander, HelpTooltip, SafeNumberInput, SettingRow, ToggleSettingRow } from "./SettingRow";
 
 interface GainStageSettingsProps {
   settings: AppSettings;
@@ -27,9 +27,7 @@ export const GainStageSettings: React.FC<GainStageSettingsProps> = ({
       <section className="st-group" data-setting-id="gainstageBasic">
         <div className="st-row-label-line">
           <h3 className="st-group-title">{isVi ? "Tham số chuẩn hóa" : "Targets & Window"}</h3>
-          <span className="st-help-tip" tabIndex={0} aria-label={gsWarnTip} data-tip={gsWarnTip}>
-            ?
-          </span>
+          <HelpTooltip text={gsWarnTip} />
         </div>
 
         <div className="st-param-grid-2">
@@ -127,7 +125,7 @@ export const GainStageSettings: React.FC<GainStageSettingsProps> = ({
         title={isVi ? "Nâng cao" : "Advanced"}
         summary={`Min Δ ${g.min_gain_diff_db} dB • Hold ${g.phrase_hold_diff_db} dB • Fade ${g.fade_ms} ms`}
       >
-        <div className="st-param-grid-3">
+        <div className="st-param-grid-2">
           <SettingRow
             id="gainstageAdvanced"
             label="Min Gain Δ"

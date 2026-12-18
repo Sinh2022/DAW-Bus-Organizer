@@ -1,6 +1,63 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { parseSafeNumber } from "../../settings/settingsValidation";
 import { ChevronIcon, ResetIcon } from "../Icons";
+
+export const HelpTooltip: React.FC<{ text: string }> = ({ text }) => {
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; below: boolean } | null>(null);
+
+  const show = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const maxW = 280;
+    const left = Math.max(12, Math.min(window.innerWidth - maxW - 12, rect.left + rect.width / 2 - maxW / 2));
+    const below = rect.top < 78;
+    const top = below ? rect.bottom + 8 : rect.top - 8;
+    setPos({ left, top, below });
+  };
+
+  const hide = () => setPos(null);
+
+  useEffect(() => {
+    if (!pos) return;
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [pos]);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        className="st-help-tip"
+        tabIndex={0}
+        aria-label={text}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+      >
+        ?
+      </span>
+      {pos &&
+        createPortal(
+          <div
+            className={`st-portal-tooltip ${pos.below ? "below" : "above"}`}
+            role="tooltip"
+            style={{ left: pos.left, top: pos.top }}
+          >
+            {text}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 interface SettingRowProps {
   id?: string;
@@ -35,16 +92,7 @@ export const SettingRow: React.FC<SettingRowProps> = ({
         <div className="st-row-label-line">
           <span className="st-row-label">{label}</span>
           {unit && <span className="st-unit-badge">{unit}</span>}
-          {description && (
-            <span
-              className="st-help-tip"
-              tabIndex={0}
-              aria-label={description}
-              data-tip={description}
-            >
-              ?
-            </span>
-          )}
+          {description && <HelpTooltip text={description} />}
         </div>
       </div>
       <div className="st-row-control">
