@@ -3445,7 +3445,7 @@ html, body, #root {
   gap: 6px;
 }
 .st-lang-select {
-  min-width: 260px;
+  min-width: 190px;
 }
 .st-compat-table th,
 .st-compat-table td {

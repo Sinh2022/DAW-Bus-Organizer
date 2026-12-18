@@ -94,7 +94,7 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         <h3 className="st-group-title">{isVi ? "Ngôn ngữ & Giao diện" : "Language & Appearance"}</h3>
         <SettingRow
           id="language"
-          label={isVi ? "Ngôn ngữ hiển thị (36 ngôn ngữ)" : "Display Language (36 locales)"}
+          label={isVi ? "Ngôn ngữ" : "Language"}
           description={
             isVi
               ? "Mặc định tiếng Anh (English US). Hỗ trợ đầy đủ RTL cho tiếng Ả Rập, Do Thái, Ba Tư."
@@ -104,13 +104,13 @@ export const GeneralSettings: React.FC<GeneralSettingsProps> = ({
         >
           <select
             className="win-select st-lang-select"
-            aria-label="Display Language"
+            aria-label="Language"
             value={sys.general.language}
             onChange={(e) => updateGen({ language: e.target.value as LanguageCode })}
           >
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
-                {l.nativeName} — {l.englishName} ({l.code})
+                {l.nativeName}
               </option>
             ))}
           </select>
