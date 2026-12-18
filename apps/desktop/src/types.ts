@@ -1,5 +1,59 @@
 export type AppView = "existing" | "multitrack" | "gainstage" | "recent" | "settings";
 
+export type LanguageCode = "en-US" | "vi-VN";
+export type ThemeMode = "dark" | "light" | "system";
+export type ProxyMode = "none" | "system" | "custom";
+export type ProxyProtocol = "http" | "socks4" | "socks5";
+export type UpdateFrequency = "auto" | "notify" | "manual";
+export type GitHubReportKind = "bug" | "feature" | "log";
+
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SystemSettings {
+  general: {
+    launchAtStartup: boolean;
+    minimizeToTray: boolean;
+    rememberWindowBounds: boolean;
+    disableAnimations: boolean;
+    skipUAC: boolean;
+    language: LanguageCode;
+    theme: ThemeMode;
+    transparency: number;
+  };
+  notifications: {
+    silentMode: boolean;
+    autoSilentOnFullscreen: boolean;
+    showTrayNotifications: boolean;
+    playSounds: boolean;
+  };
+  network: {
+    proxyMode: ProxyMode;
+    customProxy: {
+      protocol: ProxyProtocol;
+      host: string;
+      port: number;
+      auth: boolean;
+      username: string;
+      password: string;
+    };
+  };
+  updates: {
+    frequency: UpdateFrequency;
+    autoCheck: boolean;
+    autoDownload: boolean;
+    betaChannel: boolean;
+  };
+  privacy: {
+    sendCrashReports: boolean;
+    githubToken: string;
+  };
+}
+
 export interface SongSection {
   label: string;
   start_bar: number;
@@ -168,6 +222,8 @@ export interface AppSettings {
   busConfigs?: CustomBusConfig[];
   silence: SilenceConfigState;
   gainstage: GainStageConfigState;
+  system: SystemSettings;
+  windowBounds?: WindowBounds;
   recent: RecentItem[];
 }
 

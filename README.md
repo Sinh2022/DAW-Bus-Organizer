@@ -71,9 +71,8 @@
 | **REAPER** (`.rpp`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Tracktion Waveform** (`.tracktionedit`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Ardour / Mixbus** (`.ardour`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Pro Tools** (`.txt` / PTSL) | Analyze + PTSL | — | Report | — | — | — | — | — |
 
-> See [docs/SUPPORTED_DAWS.md](docs/SUPPORTED_DAWS.md) for format-specific details and Studio One `.song` / Pro Tools `.ptx` guidance.
+> See [docs/SUPPORTED_DAWS.md](docs/SUPPORTED_DAWS.md) for format-specific details and Studio One `.song` guidance.
 
 ---
 
@@ -151,7 +150,7 @@ Porgan/
 | [`docs/images/`](docs/images/) | UI preview screenshots and visual assets referenced by documentation |
 | [`engine/`](engine/) | Core Python DAW & Audio DSP engine (`cli.py` JSON-Lines sidecar entrypoint and `legacy_gui.py` Tkinter/CLI runner) |
 | [`engine/core/`](engine/core/) | Orchestration layer: 13-family + custom Bus classifier (`classifier.py`), DAW dispatcher (`dispatcher.py`), read-only project/WAV inspector (`inspector.py`), multitrack project creator (`multitrack.py`), and resource loader (`resources.py`) |
-| [`engine/daws/`](engine/daws/) | Native format handlers for Nuendo/Cubase (`cubase_nuendo.py`), FL Studio 25 (`flstudio.py`), Ableton Live (`ableton.py`), REAPER (`reaper.py`), DAWproject (`dawproject.py`), Waveform (`waveform.py`), Ardour (`ardour.py`), Studio One (`studio_one.py`), and Pro Tools (`protools_ptsl.py`) |
+| [`engine/daws/`](engine/daws/) | Native format handlers for Nuendo/Cubase (`cubase_nuendo.py`), FL Studio 25 (`flstudio.py`), Ableton Live (`ableton.py`), REAPER (`reaper.py`), DAWproject (`dawproject.py`), Waveform (`waveform.py`), Ardour (`ardour.py`), and Studio One (`studio_one.py`) |
 | [`engine/dsp/`](engine/dsp/) | Pure-Python audio DSP modules: BPM estimator (`tempo.py`), Key/Camelot detector (`key_detect.py`), group-aligned grid-snapped silence cutter (`silence.py`), multi-stem song structure detector (`structure.py`), and section-aware 8-bar auto gain-staging (`gainstage.py`) |
 | [`installer/`](installer/) | Legacy WinForms installer source (`SetupApp.cs`, `SetupApp.csproj`), icon generator (`make_icon.py`), and DAW binary template builder (`build_templates.py`) |
 | [`scripts/`](scripts/) | Reproducible PowerShell build scripts (`build-engine.ps1`, `build-desktop.ps1`) |

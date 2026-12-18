@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { createT } from "../i18n";
+import { LanguageCode } from "../types";
 import { BackIcon, WinCloseIcon, WinMaxIcon, WinMinIcon } from "./Icons";
 
 interface TitleBarProps {
   canGoBack: boolean;
   onBack: () => void;
+  lang?: LanguageCode;
 }
 
-export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack }) => {
+export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack, lang = "en-US" }) => {
   const [maximized, setMaximized] = useState(false);
   const appWindow = getCurrentWindow();
+  const t = createT(lang);
 
   useEffect(() => {
     appWindow.isMaximized().then(setMaximized).catch(() => {});
@@ -27,8 +31,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack }) => {
           className="win-titlebar-back"
           disabled={!canGoBack}
           onClick={onBack}
-          aria-label="Quay lại màn hình trước"
-          title="Quay lại màn hình trước (Alt+Left)"
+          aria-label={t("title.back")}
+          title={t("title.back")}
         >
           <BackIcon size={13} />
         </button>
@@ -49,24 +53,24 @@ export const TitleBar: React.FC<TitleBarProps> = ({ canGoBack, onBack }) => {
       <div className="win-caption-group">
         <button
           className="win-caption-btn"
-          aria-label="Thu nhỏ cửa sổ"
-          title="Thu nhỏ"
+          aria-label={t("title.minimize")}
+          title={t("title.minimize")}
           onClick={() => appWindow.minimize()}
         >
           <WinMinIcon />
         </button>
         <button
           className="win-caption-btn"
-          aria-label={maximized ? "Khôi phục kích thước" : "Phóng to cửa sổ"}
-          title={maximized ? "Khôi phục" : "Phóng to"}
+          aria-label={maximized ? t("title.restore") : t("title.maximize")}
+          title={maximized ? t("title.restore") : t("title.maximize")}
           onClick={handleMaximize}
         >
           <WinMaxIcon maximized={maximized} />
         </button>
         <button
           className="win-caption-btn win-close"
-          aria-label="Đóng ứng dụng"
-          title="Đóng"
+          aria-label={t("title.close")}
+          title={t("title.close")}
           onClick={() => appWindow.close()}
         >
           <WinCloseIcon />

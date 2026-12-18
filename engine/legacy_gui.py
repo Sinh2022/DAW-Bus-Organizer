@@ -16,7 +16,6 @@ from engine.dsp.silence import SilenceConfig
 from engine.core.classifier import BUS_BY_NAME
 from engine.daws.cubase_nuendo import resource_path
 from engine.core.dispatcher import UnsupportedDAWError, organize_project
-from engine.daws.protools_ptsl import get_protools_ptx_guidance
 from engine.core.multitrack import (
     TARGET_DAWS,
     collect_multitrack_wavs,
@@ -401,21 +400,6 @@ class PorganApp:
             cursor="hand2",
         )
         self.btn_browse_proj.pack(side="left")
-
-        tk.Button(
-            ex_row1,
-            text="Kiểm tra Pro Tools (PTSL)",
-            command=self._check_ptsl,
-            bg=BTN_SEC,
-            fg=FG,
-            activebackground=BTN_SEC_HOVER,
-            activeforeground=FG,
-            relief="flat",
-            font=("Segoe UI", 9),
-            padx=12,
-            pady=5,
-            cursor="hand2",
-        ).pack(side="left", padx=(8, 0))
 
         ex_row2 = tk.Frame(self.panel_existing, bg=CARD)
         ex_row2.pack(fill="x", pady=(0, 4))
@@ -848,7 +832,7 @@ class PorganApp:
         path = filedialog.askopenfilename(
             title="Chọn file project DAW",
             filetypes=[
-                ("All Supported DAW Projects", "*.npr;*.cpr;*.dawproject;*.als;*.rpp;*.flp;*.tracktionedit;*.ardour;*.song;*.ptx;*.txt"),
+                ("All Supported DAW Projects", "*.npr;*.cpr;*.dawproject;*.als;*.rpp;*.flp;*.tracktionedit;*.ardour;*.song"),
                 ("Nuendo / Cubase", "*.npr;*.cpr"),
                 ("DAWproject (Studio One / Bitwig)", "*.dawproject"),
                 ("Ableton Live", "*.als"),
@@ -856,7 +840,7 @@ class PorganApp:
                 ("FL Studio", "*.flp"),
                 ("Tracktion Waveform", "*.tracktionedit"),
                 ("Ardour / Mixbus", "*.ardour"),
-                ("Studio One Song / Pro Tools", "*.song;*.ptx;*.txt"),
+                ("Studio One Song", "*.song"),
                 ("All files", "*.*"),
             ],
         )
@@ -900,10 +884,6 @@ class PorganApp:
             self._switch_mode("multitrack")
             self.var_mt_proj_name.set("")
             self._set_multitrack_inputs(list(paths))
-
-    def _check_ptsl(self):
-        self._clear_log()
-        self._log(get_protools_ptx_guidance(), "info")
 
     def _on_drop_files(self, paths: list[str]):
         if not paths or self._is_busy:

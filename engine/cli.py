@@ -15,7 +15,7 @@ from engine.dsp.tempo import detect_bpm_detailed, detect_bpm_from_wavs
 from engine.dsp.key_detect import detect_key_from_wavs
 from engine.core.classifier import bus_override_scope, get_active_vocal_bus_name, list_bus_definitions
 from engine.core.dispatcher import UnsupportedDAWError, apply_gain_staging_project, organize_project
-from engine.daws.protools_ptsl import get_protools_ptx_guidance
+from engine.core.github_reporter import check_github_updates, get_github_auth_status, submit_github_issue
 from engine.core.multitrack import (
     TARGET_DAWS,
     create_projects_from_multitrack,
@@ -82,7 +82,9 @@ def main():
         "command",
         choices=[
             "default-paths",
-            "ptsl-status",
+            "github-status",
+            "submit-github-issue",
+            "check-updates",
             "inspect-project",
             "inspect-multitrack",
             "detect-bpm",
@@ -117,14 +119,39 @@ def main():
             )
             return
 
-        if args.command == "ptsl-status":
+        if args.command == "github-status":
             _emit(
                 {
                     "type": "result",
                     "ok": True,
-                    "data": {"guidance": get_protools_ptx_guidance()},
+                    "data": get_github_auth_status(token=req.get("token")),
                 }
             )
+            return
+
+        if args.command == "submit-github-issue":
+            data = submit_github_issue(
+                kind=str(req.get("kind") or "bug"),
+                title=str(req.get("title") or ""),
+                description=str(req.get("description") or ""),
+                logs=req.get("logs"),
+                app_version=str(req.get("app_version") or "2.2.0"),
+                system_info=req.get("system_info"),
+                token=req.get("token"),
+                proxy=req.get("proxy"),
+                prefer_browser=bool(req.get("prefer_browser", False)),
+                dry_run=bool(req.get("dry_run", False)),
+            )
+            _emit({"type": "result", "ok": True, "data": data})
+            return
+
+        if args.command == "check-updates":
+            data = check_github_updates(
+                current_version=str(req.get("current_version") or "2.2.0"),
+                beta_channel=bool(req.get("beta_channel", False)),
+                proxy=req.get("proxy"),
+            )
+            _emit({"type": "result", "ok": True, "data": data})
             return
 
         if args.command == "inspect-project":

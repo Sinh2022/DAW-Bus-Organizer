@@ -67,7 +67,7 @@
 
 ## 支持的 DAW
 
-Nuendo (`.npr`)、Cubase (`.cpr`)、FL Studio 25 (`.flp`)、Studio One / Bitwig (`.dawproject`)、Ableton Live (`.als`)、REAPER (`.rpp`)、Tracktion Waveform (`.tracktionedit`)、Ardour / Mixbus (`.ardour`)，以及 Pro Tools (`.txt` / PTSL 指导)。
+Nuendo (`.npr`)、Cubase (`.cpr`)、FL Studio 25 (`.flp`)、Studio One / Bitwig (`.dawproject`)、Ableton Live (`.als`)、REAPER (`.rpp`)、Tracktion Waveform (`.tracktionedit`)、Ardour / Mixbus (`.ardour`)。
 
 ## 快速开始与文档
 

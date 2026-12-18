@@ -67,7 +67,7 @@
 
 ## 対応 DAW
 
-Nuendo (`.npr`) / Cubase (`.cpr`) / FL Studio 25 (`.flp`) / Studio One & Bitwig (`.dawproject`) / Ableton Live (`.als`) / REAPER (`.rpp`) / Tracktion Waveform (`.tracktionedit`) / Ardour & Mixbus (`.ardour`) / Pro Tools (`.txt` 解析・PTSL ガイド)
+Nuendo (`.npr`) / Cubase (`.cpr`) / FL Studio 25 (`.flp`) / Studio One & Bitwig (`.dawproject`) / Ableton Live (`.als`) / REAPER (`.rpp`) / Tracktion Waveform (`.tracktionedit`) / Ardour & Mixbus (`.ardour`)
 
 ## クイックスタート & ドキュメント
 

@@ -12,10 +12,13 @@ import { BusPreviewBoard } from "./components/BusPreviewBoard";
 import { ConfigModal } from "./components/ConfigModal";
 import { GainStagePromptModal } from "./components/GainStagePromptModal";
 import { GainStageView } from "./components/GainStageView";
+import { GitHubReportModal } from "./components/GitHubReportModal";
 import { ClearIcon, ExternalIcon, FolderIcon, LayersIcon, MusicNoteIcon, PlayIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
 import { LogDrawer } from "./components/LogDrawer";
+import { DEFAULT_SYSTEM_SETTINGS, SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
+import { createT } from "./i18n";
 import {
   AppSettings,
   AppView,
@@ -26,12 +29,14 @@ import {
   GainStageAnalysis,
   GainStageConfigState,
   GainStageRunResult,
+  GitHubReportKind,
   InspectedMultitrack,
   InspectedProject,
   LogEntry,
   OrganizeResult,
   SilenceConfigState,
   SongSection,
+  SystemSettings,
   TrackItem,
 } from "./types";
 
@@ -47,7 +52,7 @@ const DEFAULT_GAINSTAGE: GainStageConfigState = {
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   quickRunOnDrop: false,
   colorChildren: true,
   groupVocals: true,
@@ -71,15 +76,41 @@ const DEFAULT_SETTINGS: AppSettings = {
     bpm_override: "",
   },
   gainstage: DEFAULT_GAINSTAGE,
+  system: DEFAULT_SYSTEM_SETTINGS,
   recent: [],
 };
 
 const DAW_FILTERS = [
   {
     name: "Supported DAW Projects",
-    extensions: ["npr", "cpr", "dawproject", "als", "rpp", "flp", "tracktionedit", "ardour", "song", "ptx", "txt"],
+    extensions: ["npr", "cpr", "dawproject", "als", "rpp", "flp", "tracktionedit", "ardour", "song"],
   },
 ];
+
+function playFeedbackTone(kind: "ok" | "error") {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(kind === "ok" ? 660 : 320, ctx.currentTime);
+    if (kind === "ok") {
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.09);
+    } else {
+      osc.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.14);
+    }
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.17);
+  } catch {
+    // ignore WebAudio restrictions
+  }
+}
 
 const trackKeyOf = (t: TrackItem) => t.wav_path || t.id;
 
@@ -128,15 +159,20 @@ export const App: React.FC = () => {
   const [isBusy, setIsBusy] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [statusKind, setStatusKind] = useState<"ready" | "busy" | "error">("ready");
-  const [statusText, setStatusText] = useState("Sẵn sàng • Kéo thả file Project hoặc thư mục Multitrack WAV");
+  const [statusText, setStatusText] = useState("Ready — Drop a DAW project or multitrack WAV folder to begin");
   const [lastOutputPath, setLastOutputPath] = useState<string | null>(null);
   const [lastRunSummary, setLastRunSummary] = useState<LastRunSummary | null>(null);
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logOpen, setLogOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [ptslGuidance, setPtslGuidance] = useState<string>("");
-  const [copiedPtsl, setCopiedPtsl] = useState(false);
+  const [previewSystem, setPreviewSystem] = useState<SystemSettings | null>(null);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    kind: GitHubReportKind;
+    title?: string;
+    description?: string;
+  }>({ open: false, kind: "bug" });
   const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
 
@@ -186,10 +222,17 @@ export const App: React.FC = () => {
   );
 
   const pushLog = useCallback((text: string, level: LogEntry["level"] = "info", color?: string) => {
+    const time = nowTimeStr();
     setLogs((prev) => [
       ...prev.slice(-250),
-      { id: `${Date.now()}_${Math.random()}`, time: nowTimeStr(), level, text, color },
+      { id: `${Date.now()}_${Math.random()}`, time, level, text, color },
     ]);
+    invoke("append_log_file", { line: `[${time}] [${level.toUpperCase()}] ${text}` }).catch(() => {});
+    const sys = settingsRef.current.system || DEFAULT_SYSTEM_SETTINGS;
+    if (!sys.notifications.silentMode && sys.notifications.playSounds) {
+      if (level === "error") playFeedbackTone("error");
+      else if (level === "success") playFeedbackTone("ok");
+    }
   }, []);
 
   const persistSettings = useCallback((next: AppSettings) => {
@@ -900,30 +943,48 @@ export const App: React.FC = () => {
       invoke<{ default_projects_dir: string }>("get_default_paths").catch(() => null),
       invoke<Partial<AppSettings> | null>("load_settings").catch(() => null),
       invoke<string | null>("get_initial_arg").catch(() => null),
-      invoke<{ guidance: string }>("get_ptsl_status").catch(() => null),
-    ]).then(([pathsData, saved, initialArg, ptsl]) => {
+    ]).then(([pathsData, saved, initialArg]) => {
       const defDir = pathsData?.default_projects_dir || "";
       setDefaultOutDir(defDir);
-      if (ptsl?.guidance) setPtslGuidance(ptsl.guidance);
       if (saved) {
         const needsVocalDefaultMigration = !saved.schemaVersion || saved.schemaVersion < 2;
         const effectiveGroupVocals = needsVocalDefaultMigration ? true : saved.groupVocals ?? true;
         const needsBusMigration = !saved.schemaVersion || saved.schemaVersion < 4 || !Array.isArray(saved.busConfigs);
+        const savedSys = (saved.system || {}) as Partial<SystemSettings>;
+        const mergedSystem: SystemSettings = {
+          general: { ...DEFAULT_SYSTEM_SETTINGS.general, ...(savedSys.general || {}) },
+          notifications: { ...DEFAULT_SYSTEM_SETTINGS.notifications, ...(savedSys.notifications || {}) },
+          network: {
+            ...DEFAULT_SYSTEM_SETTINGS.network,
+            ...(savedSys.network || {}),
+            customProxy: {
+              ...DEFAULT_SYSTEM_SETTINGS.network.customProxy,
+              ...(savedSys.network?.customProxy || {}),
+            },
+          },
+          updates: { ...DEFAULT_SYSTEM_SETTINGS.updates, ...(savedSys.updates || {}) },
+          privacy: { ...DEFAULT_SYSTEM_SETTINGS.privacy, ...(savedSys.privacy || {}) },
+        };
         const mergedSettings: AppSettings = {
           ...DEFAULT_SETTINGS,
           ...saved,
-          schemaVersion: 5,
+          schemaVersion: 6,
           groupVocals: effectiveGroupVocals,
           detectMarkers: saved.detectMarkers ?? true,
           mtOutDir: saved.mtOutDir || defDir,
           busConfigs: mergeBusConfigs(saved.busConfigs, effectiveGroupVocals),
           silence: { ...DEFAULT_SETTINGS.silence, ...(saved.silence || {}) },
           gainstage: { ...DEFAULT_GAINSTAGE, ...(saved.gainstage || {}) },
+          system: mergedSystem,
           recent: Array.isArray(saved.recent) ? saved.recent : [],
         };
         settingsRef.current = mergedSettings;
         setSettings(mergedSettings);
-        if (needsVocalDefaultMigration || needsBusMigration) {
+        invoke("set_runtime_prefs", {
+          minimizeToTray: mergedSystem.general.minimizeToTray,
+          rememberBounds: mergedSystem.general.rememberWindowBounds,
+        }).catch(() => {});
+        if (needsVocalDefaultMigration || needsBusMigration || !saved.system) {
           invoke("save_settings", { settings: mergedSettings }).catch(() => {});
         }
       } else if (defDir) {
@@ -937,6 +998,47 @@ export const App: React.FC = () => {
       }
     });
   }, [handleIncomingPaths]);
+
+  // Apply theme, transparency, and animation hot-reload tokens
+  const effectiveSystem = previewSystem ?? settings.system ?? DEFAULT_SYSTEM_SETTINGS;
+  const effectiveLang = effectiveSystem.general.language;
+  const t = createT(effectiveLang);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const th = effectiveSystem.general.theme;
+    const resolvedTheme =
+      th === "system"
+        ? window.matchMedia?.("(prefers-color-scheme: light)").matches
+          ? "light"
+          : "dark"
+        : th;
+    root.setAttribute("data-theme", resolvedTheme);
+    root.setAttribute("data-reduce-motion", effectiveSystem.general.disableAnimations ? "true" : "false");
+    const alpha = Math.max(0.45, Math.min(1, 1 - (effectiveSystem.general.transparency || 0) / 100));
+    root.style.setProperty("--shell-bg-alpha", alpha.toFixed(2));
+    invoke("set_window_theme", { theme: th }).catch(() => {});
+  }, [
+    effectiveSystem.general.theme,
+    effectiveSystem.general.transparency,
+    effectiveSystem.general.disableAnimations,
+  ]);
+
+  // Global uncaught error logger -> disk + GitHub reportable log
+  useEffect(() => {
+    const onErr = (ev: ErrorEvent) => {
+      pushLog(`Uncaught UI error: ${ev.message} (${ev.filename}:${ev.lineno})`, "error");
+    };
+    const onRej = (ev: PromiseRejectionEvent) => {
+      pushLog(`Unhandled rejection: ${String(ev.reason)}`, "error");
+    };
+    window.addEventListener("error", onErr);
+    window.addEventListener("unhandledrejection", onRej);
+    return () => {
+      window.removeEventListener("error", onErr);
+      window.removeEventListener("unhandledrejection", onRej);
+    };
+  }, [pushLog]);
 
   // Listen to progress + drag-and-drop events
   useEffect(() => {
@@ -1255,7 +1357,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <TitleBar canGoBack={canGoBack && !isBusy} onBack={handleBack} />
+      <TitleBar canGoBack={canGoBack && !isBusy} onBack={handleBack} lang={effectiveLang} />
 
       <div className="app-body">
         <Sidebar
@@ -1265,6 +1367,7 @@ export const App: React.FC = () => {
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarOverride(!sidebarCollapsed)}
           isBusy={isBusy}
+          lang={effectiveLang}
         />
 
         <main className={`app-workspace ${isWorkspaceLoaded ? "board-mode" : ""}`}>
@@ -1274,30 +1377,27 @@ export const App: React.FC = () => {
                 <div className="hero-icon-badge">
                   <LayersIcon size={26} />
                 </div>
-                <h1 className="hero-title">Kéo thả Project DAW vào đây</h1>
-                <p className="hero-desc">
-                  App sẽ đọc toàn bộ track để bạn xem trước và chỉnh sửa phân loại Bus ngay trên
-                  giao diện trước khi xuất (hoặc bật <strong>Chạy nhanh 1-click</strong> trong Cấu hình).
-                </p>
+                <h1 className="hero-title">{t("hero.existingTitle")}</h1>
+                <p className="hero-desc">{t("hero.existingDesc")}</p>
                 <div className="hero-actions">
                   <button className="win-btn accent lg" onClick={browseProjectFile}>
-                    <FolderIcon size={15} /> Chọn file Project...
+                    <FolderIcon size={15} /> {t("hero.chooseProject")}
                   </button>
                   <button className="win-btn lg" onClick={browseMultitrackFolder}>
-                    <MusicNoteIcon size={15} /> Hoặc mở thư mục WAV...
+                    <MusicNoteIcon size={15} /> {t("hero.chooseFolder")}
                   </button>
                 </div>
                 <div className="hero-formats">
-                  Hỗ trợ: Nuendo (.npr) • Cubase (.cpr) • FL Studio (.flp) • Studio One (.dawproject) •
-                  Ableton (.als) • REAPER (.rpp) • Waveform • Ardour • Pro Tools (.txt phân tích)
+                  Nuendo (.npr) • Cubase (.cpr) • FL Studio (.flp) • Studio One (.dawproject) •
+                  Ableton (.als) • REAPER (.rpp) • Waveform (.tracktionedit) • Ardour (.ardour)
                 </div>
                 <button
                   type="button"
                   className="hero-config-chip"
                   onClick={() => setConfigOpen(true)}
-                  title="Mở hộp thoại Cấu hình xử lý (Ctrl+,)"
+                  title="Ctrl+,"
                 >
-                  <SlidersIcon size={12} /> Cấu hình: {configSummary}
+                  <SlidersIcon size={12} /> {t("cmd.config")}: {configSummary}
                   {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
                 </button>
               </div>
@@ -1596,71 +1696,52 @@ export const App: React.FC = () => {
           )}
 
           {activeView === "settings" && (
-            <div className="settings-view">
-              <div className="win-card settings-card">
-                <h2 className="preview-title">Thư mục lưu mặc định cho Project mới</h2>
-                <div className="win-input-group">
-                  <input
-                    className="win-input"
-                    aria-label="Thư mục lưu mặc định cho Project mới"
-                    value={settings.mtOutDir}
-                    onChange={(e) => updateSettings({ mtOutDir: e.target.value })}
-                  />
-                  <button className="win-btn" onClick={browseOutDir}>
-                    Chọn thư mục...
-                  </button>
-                  <button className="win-btn subtle" onClick={() => updateSettings({ mtOutDir: defaultOutDir })}>
-                    Mặc định
-                  </button>
-                </div>
-              </div>
-
-              <div className="win-card settings-card">
-                <h2 className="preview-title">Khả năng hỗ trợ theo từng DAW</h2>
-                <div className="daw-cap-table">
-                  <div className="daw-cap-row daw-cap-head">
-                    <span>DAW / Định dạng</span>
-                    <span>Sắp xếp Project</span>
-                    <span>Tạo từ WAV</span>
-                  </div>
-                  {[
-                    ["Nuendo (.npr) / Cubase (.cpr)", "Đầy đủ (Bus, màu, tempo, silence)", "Đầy đủ"],
-                    ["FL Studio 25 (.flp)", "Đầy đủ (Playlist, Mixer, silence)", "Đầy đủ"],
-                    ["Studio One / Bitwig (.dawproject)", "Đầy đủ", "Đầy đủ"],
-                    ["Ableton (.als) / REAPER (.rpp)", "Đầy đủ", "Đầy đủ"],
-                    ["Waveform (.tracktionedit) / Ardour (.ardour)", "Đầy đủ", "Đầy đủ"],
-                    ["Avid Pro Tools (.txt / .ptx)", "Phân tích .txt / Hướng dẫn PTSL", "Không hỗ trợ"],
-                    ["Studio One Legacy (.song)", "Chỉ đọc (khuyên xuất .dawproject)", "Không hỗ trợ"],
-                  ].map(([daw, ex, mt]) => (
-                    <div key={daw} className="daw-cap-row">
-                      <span>{daw}</span>
-                      <span className="daw-cap-muted">{ex}</span>
-                      <span className="daw-cap-muted">{mt}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="win-card settings-card">
-                <div className="bus-toolbar">
-                  <h2 className="preview-title">Pro Tools (PTSL) &amp; Studio One (.song)</h2>
-                  {ptslGuidance && (
-                    <button
-                      type="button"
-                      className="win-btn compact"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(ptslGuidance).catch(() => {});
-                        setCopiedPtsl(true);
-                        setTimeout(() => setCopiedPtsl(false), 1800);
-                      }}
-                    >
-                      {copiedPtsl ? "Đã sao chép" : "Sao chép hướng dẫn"}
-                    </button>
-                  )}
-                </div>
-                <pre className="ptsl-pre">{ptslGuidance || "Đang tải hướng dẫn PTSL..."}</pre>
-              </div>
-            </div>
+            <SettingsView
+              system={settings.system || DEFAULT_SYSTEM_SETTINGS}
+              mtOutDir={settings.mtOutDir}
+              defaultOutDir={defaultOutDir}
+              onLivePreview={(sysPreview) => setPreviewSystem(sysPreview)}
+              onRevertPreview={() => setPreviewSystem(null)}
+              onCommit={async (nextSystem, nextMtOutDir, closeAfter) => {
+                setPreviewSystem(null);
+                persistSettings({
+                  ...settingsRef.current,
+                  mtOutDir: nextMtOutDir,
+                  system: nextSystem,
+                });
+                invoke("set_runtime_prefs", {
+                  minimizeToTray: nextSystem.general.minimizeToTray,
+                  rememberBounds: nextSystem.general.rememberWindowBounds,
+                }).catch(() => {});
+                invoke("set_startup_enabled", {
+                  enabled: nextSystem.general.launchAtStartup,
+                }).catch(() => {});
+                if (closeAfter) {
+                  handleBack();
+                }
+              }}
+              onCancel={() => {
+                setPreviewSystem(null);
+                handleBack();
+              }}
+              onExportFullSettings={() => ({ ...settingsRef.current })}
+              onImportFullSettings={(imported) => {
+                const merged: AppSettings = {
+                  ...DEFAULT_SETTINGS,
+                  ...(imported as Partial<AppSettings>),
+                  schemaVersion: 6,
+                };
+                persistSettings(merged);
+              }}
+              onTestSound={() => playFeedbackTone("ok")}
+              onOpenReportModal={(kind) =>
+                setReportModal({
+                  open: true,
+                  kind,
+                  title: kind === "feature" ? "" : "Porgan Diagnostic Report",
+                })
+              }
+            />
           )}
         </main>
       </div>
@@ -1668,11 +1749,22 @@ export const App: React.FC = () => {
       <LogDrawer
         open={logOpen}
         entries={logs}
+        lang={effectiveLang}
+        onReportToGitHub={(prefill) =>
+          setReportModal({
+            open: true,
+            kind: prefill?.kind || "log",
+            title: prefill?.title || "",
+            description: prefill?.errorText ? `Error encountered:\n\`\`\`\n${prefill.errorText}\n\`\`\`` : "",
+          })
+        }
         onClear={() => setLogs([])}
         onClose={() => setLogOpen(false)}
       />
 
-      {lastRunSummary && (
+      {lastRunSummary &&
+        !effectiveSystem.notifications.silentMode &&
+        effectiveSystem.notifications.showTrayNotifications && (
         <div className="result-banner">
           <span className="cmd-dot" />
           <span className="result-banner-title">{lastRunSummary.title}</span>
@@ -1713,30 +1805,46 @@ export const App: React.FC = () => {
         </div>
 
         <div className="cmd-actions">
+          {statusKind === "error" && (
+            <button
+              type="button"
+              className="win-btn warn-report-btn"
+              onClick={() =>
+                setReportModal({
+                  open: true,
+                  kind: "bug",
+                  title: statusText.slice(0, 72),
+                  description: `Error reported from status bar:\n\`\`\`\n${statusText}\n\`\`\``,
+                })
+              }
+            >
+              {t("cmd.reportIssue")}
+            </button>
+          )}
           <button
             className={`win-btn subtle ${configOpen ? "active-filter" : ""}`}
             onClick={() => setConfigOpen((v) => !v)}
-            title={`Cấu hình xử lý (Ctrl+,) • ${configSummary}`}
+            title={`Ctrl+, • ${configSummary}`}
           >
-            <SlidersIcon size={14} /> Cấu hình
+            <SlidersIcon size={14} /> {t("cmd.config")}
             {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
           </button>
           <button className="win-btn subtle" onClick={() => setLogOpen(!logOpen)}>
-            <TerminalIcon size={14} /> Nhật ký ({logs.length})
+            <TerminalIcon size={14} /> {t("cmd.logs", { count: logs.length })}
           </button>
           <button
             className="win-btn"
             disabled={!lastOutputPath}
             onClick={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath })}
           >
-            <FolderIcon size={14} /> Mở thư mục
+            <FolderIcon size={14} /> {t("cmd.openFolder")}
           </button>
           <button
             className="win-btn"
             disabled={!lastOutputPath}
             onClick={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath })}
           >
-            <ExternalIcon size={14} /> Mở bằng DAW
+            <ExternalIcon size={14} /> {t("cmd.openInDaw")}
           </button>
           <button
             className="win-btn accent"
@@ -1815,6 +1923,18 @@ export const App: React.FC = () => {
           onClose={() => setGsPrompt(null)}
         />
       )}
+
+      <GitHubReportModal
+        open={reportModal.open}
+        lang={effectiveLang}
+        initialKind={reportModal.kind}
+        initialTitle={reportModal.title}
+        initialDescription={reportModal.description}
+        logs={logs}
+        activeView={activeView}
+        system={effectiveSystem}
+        onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+      />
 
       {isDragging && (
         <div className="drop-overlay">

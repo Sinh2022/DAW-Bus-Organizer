@@ -1,13 +1,33 @@
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::{AppHandle, Emitter, Manager, Theme};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WindowEvent};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use uuid::Uuid;
+
+struct AppRuntimeState {
+    minimize_to_tray: AtomicBool,
+    remember_bounds: AtomicBool,
+    force_quit: AtomicBool,
+}
+
+impl Default for AppRuntimeState {
+    fn default() -> Self {
+        Self {
+            minimize_to_tray: AtomicBool::new(true),
+            remember_bounds: AtomicBool::new(true),
+            force_quit: AtomicBool::new(false),
+        }
+    }
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -229,8 +249,184 @@ async fn run_create_multitrack(app: AppHandle, payload: Value) -> Result<Value, 
 }
 
 #[tauri::command]
-async fn get_ptsl_status(app: AppHandle) -> Result<Value, String> {
-    run_engine_command(app, "ptsl-status", None).await
+async fn get_github_status(app: AppHandle, token: Option<String>) -> Result<Value, String> {
+    let payload = json!({ "token": token });
+    run_engine_command(app, "github-status", Some(payload)).await
+}
+
+#[tauri::command]
+async fn submit_github_issue(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "submit-github-issue", Some(payload)).await
+}
+
+#[tauri::command]
+async fn check_updates(app: AppHandle, payload: Value) -> Result<Value, String> {
+    run_engine_command(app, "check-updates", Some(payload)).await
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Invalid URL scheme.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let target = match theme.as_str() {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        };
+        let _ = window.set_theme(target);
+        #[cfg(target_os = "windows")]
+        {
+            let effects = EffectsBuilder::new().effect(Effect::Mica).build();
+            let _ = window.set_effects(effects);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_startup_enabled(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("Cannot resolve exe: {e}"))?;
+            let val = format!("\"{}\"", exe.display());
+            let out = std::process::Command::new("reg.exe")
+                .args(["add", key, "/v", "Porgan", "/t", "REG_SZ", "/d", &val, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("reg add failed: {e}"))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).to_string());
+            }
+        } else {
+            let _ = std::process::Command::new("reg.exe")
+                .args(["delete", key, "/v", "Porgan", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_runtime_prefs(
+    state: tauri::State<'_, AppRuntimeState>,
+    minimize_to_tray: bool,
+    remember_bounds: bool,
+) -> Result<(), String> {
+    state.minimize_to_tray.store(minimize_to_tray, Ordering::Relaxed);
+    state.remember_bounds.store(remember_bounds, Ordering::Relaxed);
+    Ok(())
+}
+
+fn logs_dir_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Cannot resolve AppData dir: {e}"))?;
+    Ok(dir.join("logs"))
+}
+
+#[tauri::command]
+fn append_log_file(app: AppHandle, line: String) -> Result<(), String> {
+    let dir = logs_dir_path(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create log dir: {e}"))?;
+    let log_file = dir.join("porgan.log");
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_file)
+        .map_err(|e| format!("Cannot open log file: {e}"))?;
+    writeln!(f, "{line}").map_err(|e| format!("Cannot write log: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_log_folder(app: AppHandle) -> Result<(), String> {
+    let dir = logs_dir_path(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create log dir: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Cannot open Explorer: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_app_cache(app: AppHandle) -> Result<Value, String> {
+    let mut deleted: u64 = 0;
+    let mut freed: u64 = 0;
+    let tmp = std::env::temp_dir();
+    if let Ok(entries) = std::fs::read_dir(&tmp) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                if name.starts_with("porgan_") && name.ends_with(".json") {
+                    if let Ok(meta) = p.metadata() {
+                        freed += meta.len();
+                    }
+                    if std::fs::remove_file(&p).is_ok() {
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(log_dir) = logs_dir_path(&app) {
+        if let Ok(entries) = std::fs::read_dir(&log_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    if let Ok(meta) = p.metadata() {
+                        freed += meta.len();
+                    }
+                    if std::fs::remove_file(&p).is_ok() {
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({ "deleted_files": deleted, "freed_bytes": freed }))
+}
+
+#[tauri::command]
+async fn export_settings_file(path: String, settings: Value) -> Result<(), String> {
+    let txt = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("Serialize error: {e}"))?;
+    tokio::fs::write(&path, txt.as_bytes())
+        .await
+        .map_err(|e| format!("Write error: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_settings_file(path: String) -> Result<Value, String> {
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Read error: {e}"))?;
+    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid JSON: {e}"))?;
+    Ok(val)
 }
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -307,20 +503,166 @@ fn open_path_default(path: String) -> Result<(), String> {
     Ok(())
 }
 
+fn persist_window_bounds(app: &AppHandle) {
+    let Ok(settings_path) = settings_file_path(app) else { return };
+    let Some(win) = app.get_webview_window("main") else { return };
+    let Ok(pos) = win.outer_position() else { return };
+    let Ok(sz) = win.outer_size() else { return };
+    if sz.width < 800 || sz.height < 550 {
+        return;
+    }
+    let mut val = if let Ok(raw) = std::fs::read_to_string(&settings_path) {
+        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "windowBounds".to_string(),
+            json!({ "x": pos.x, "y": pos.y, "width": sz.width, "height": sz.height }),
+        );
+        if let Some(parent) = settings_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(txt) = serde_json::to_string_pretty(&val) {
+            let _ = std::fs::write(&settings_path, txt.as_bytes());
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(AppRuntimeState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let mut init_theme = Some(Theme::Dark);
+            let mut init_tray = true;
+            let mut init_bounds = true;
+            let mut saved_bounds: Option<(i32, i32, u32, u32)> = None;
+
+            if let Ok(sp) = settings_file_path(app.handle()) {
+                if let Ok(raw) = std::fs::read_to_string(&sp) {
+                    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                        if let Some(sys) = val.get("system") {
+                            if let Some(gen) = sys.get("general") {
+                                if let Some(b) = gen.get("minimizeToTray").and_then(|v| v.as_bool()) {
+                                    init_tray = b;
+                                }
+                                if let Some(b) = gen.get("rememberWindowBounds").and_then(|v| v.as_bool()) {
+                                    init_bounds = b;
+                                }
+                                if let Some(th) = gen.get("theme").and_then(|v| v.as_str()) {
+                                    init_theme = match th {
+                                        "light" => Some(Theme::Light),
+                                        "dark" => Some(Theme::Dark),
+                                        _ => None,
+                                    };
+                                }
+                            }
+                        }
+                        if init_bounds {
+                            if let Some(wb) = val.get("windowBounds") {
+                                if let (Some(x), Some(y), Some(w), Some(h)) = (
+                                    wb.get("x").and_then(|v| v.as_i64()),
+                                    wb.get("y").and_then(|v| v.as_i64()),
+                                    wb.get("width").and_then(|v| v.as_u64()),
+                                    wb.get("height").and_then(|v| v.as_u64()),
+                                ) {
+                                    if w >= 900 && h >= 600 && x > -3000 && y > -3000 {
+                                        saved_bounds = Some((x as i32, y as i32, w as u32, h as u32));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(st) = app.try_state::<AppRuntimeState>() {
+                st.minimize_to_tray.store(init_tray, Ordering::Relaxed);
+                st.remember_bounds.store(init_bounds, Ordering::Relaxed);
+            }
+
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_theme(Some(Theme::Dark));
+                let _ = window.set_theme(init_theme);
                 #[cfg(target_os = "windows")]
                 {
                     let effects = EffectsBuilder::new().effect(Effect::Mica).build();
                     let _ = window.set_effects(effects);
                 }
+                if let Some((x, y, w, h)) = saved_bounds {
+                    let _ = window.set_size(PhysicalSize::new(w, h));
+                    let _ = window.set_position(PhysicalPosition::new(x, y));
+                }
+                let app_handle = app.handle().clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        let st = app_handle.state::<AppRuntimeState>();
+                        if st.remember_bounds.load(Ordering::Relaxed) {
+                            persist_window_bounds(&app_handle);
+                        }
+                        if !st.force_quit.load(Ordering::Relaxed)
+                            && st.minimize_to_tray.load(Ordering::Relaxed)
+                        {
+                            api.prevent_close();
+                            if let Some(w) = app_handle.get_webview_window("main") {
+                                let _ = w.hide();
+                            }
+                        }
+                    }
+                });
             }
+
+            if let Ok(show_item) = MenuItem::with_id(app, "show", "Show Porgan", true, None::<&str>) {
+                if let Ok(quit_item) = MenuItem::with_id(app, "quit", "Quit Porgan", true, None::<&str>) {
+                    if let Ok(menu) = Menu::with_items(app, &[&show_item, &quit_item]) {
+                        let mut builder = TrayIconBuilder::new()
+                            .menu(&menu)
+                            .tooltip("Porgan")
+                            .show_menu_on_left_click(false)
+                            .on_menu_event(|app, event| match event.id.as_ref() {
+                                "show" => {
+                                    if let Some(w) = app.get_webview_window("main") {
+                                        let _ = w.unminimize();
+                                        let _ = w.show();
+                                        let _ = w.set_focus();
+                                    }
+                                }
+                                "quit" => {
+                                    let st = app.state::<AppRuntimeState>();
+                                    st.force_quit.store(true, Ordering::Relaxed);
+                                    if st.remember_bounds.load(Ordering::Relaxed) {
+                                        persist_window_bounds(app);
+                                    }
+                                    app.exit(0);
+                                }
+                                _ => {}
+                            })
+                            .on_tray_icon_event(|tray, event| {
+                                if let TrayIconEvent::Click {
+                                    button: MouseButton::Left,
+                                    button_state: MouseButtonState::Up,
+                                    ..
+                                } = event
+                                {
+                                    let app = tray.app_handle();
+                                    if let Some(w) = app.get_webview_window("main") {
+                                        let _ = w.unminimize();
+                                        let _ = w.show();
+                                        let _ = w.set_focus();
+                                    }
+                                }
+                            });
+                        if let Some(icon) = app.default_window_icon() {
+                            builder = builder.icon(icon.clone());
+                        }
+                        let _ = builder.build(app);
+                    }
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -335,7 +677,18 @@ pub fn run() {
             run_gainstage,
             run_organize,
             run_create_multitrack,
-            get_ptsl_status,
+            get_github_status,
+            submit_github_issue,
+            check_updates,
+            open_external_url,
+            set_window_theme,
+            set_startup_enabled,
+            set_runtime_prefs,
+            append_log_file,
+            open_log_folder,
+            clear_app_cache,
+            export_settings_file,
+            import_settings_file,
             load_settings,
             save_settings,
             reveal_in_explorer,

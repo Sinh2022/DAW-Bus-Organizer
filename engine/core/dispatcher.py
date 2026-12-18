@@ -10,7 +10,6 @@ from engine.daws.ardour import apply_gain_staging_ardour, organize_ardour
 from engine.daws.cubase_nuendo import apply_gain_staging_nuendo, organize_cubase_nuendo
 from engine.daws.dawproject import apply_gain_staging_dawproject, organize_dawproject
 from engine.daws.flstudio import apply_gain_staging_flstudio, organize_flstudio
-from engine.daws.protools_ptsl import analyze_protools_session_text, get_protools_ptx_guidance
 from engine.daws.reaper import apply_gain_staging_reaper, organize_reaper
 from engine.daws.studio_one import analyze_studio_one_song
 from engine.daws.waveform import apply_gain_staging_waveform, organize_waveform
@@ -44,15 +43,9 @@ def organize_project(
     _, ext = os.path.splitext(in_path)
     ext = ext.lower()
 
-    if ext == ".ptx":
-        raise UnsupportedDAWError(get_protools_ptx_guidance())
-
     if ext == ".song":
         info = analyze_studio_one_song(in_path, group_vocals=group_vocals)
         raise UnsupportedDAWError(info["message"])
-
-    if ext == ".txt":
-        return analyze_protools_session_text(in_path, group_vocals=group_vocals)
 
     supported_write = (".npr", ".cpr", ".dawproject", ".als", ".rpp", ".tracktionedit", ".ardour", ".flp")
     if ext not in supported_write:

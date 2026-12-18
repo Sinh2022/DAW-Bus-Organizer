@@ -1,5 +1,6 @@
 import React from "react";
-import { AppView } from "../types";
+import { createT } from "../i18n";
+import { AppView, LanguageCode } from "../types";
 import { ClockIcon, LayersIcon, MenuIcon, MeterIcon, MusicNoteIcon, SettingsIcon } from "./Icons";
 
 interface SidebarProps {
@@ -9,6 +10,7 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   isBusy?: boolean;
+  lang?: LanguageCode;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -18,12 +20,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
   isBusy = false,
+  lang = "en-US",
 }) => {
+  const t = createT(lang);
   const topItems: { id: AppView; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: "existing", label: "Sắp xếp Project", icon: <LayersIcon size={16} /> },
-    { id: "multitrack", label: "Tạo từ Multitrack", icon: <MusicNoteIcon size={16} /> },
-    { id: "gainstage", label: "Gain-Staging", icon: <MeterIcon size={16} /> },
-    { id: "recent", label: "Gần đây", icon: <ClockIcon size={16} />, badge: recentCount || undefined },
+    { id: "existing", label: t("nav.existing"), icon: <LayersIcon size={16} /> },
+    { id: "multitrack", label: t("nav.multitrack"), icon: <MusicNoteIcon size={16} /> },
+    { id: "gainstage", label: t("nav.gainstage"), icon: <MeterIcon size={16} /> },
+    { id: "recent", label: t("nav.recent"), icon: <ClockIcon size={16} />, badge: recentCount || undefined },
   ];
 
   return (
@@ -34,13 +38,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             className="win-nav-toggle"
             onClick={onToggleCollapse}
-            aria-label={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
-            title={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
+            aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+            title={collapsed ? t("nav.expand") : t("nav.collapse")}
           >
             <MenuIcon size={15} />
           </button>
         </div>
-        {!collapsed && <div className="win-nav-header">Không gian làm việc</div>}
+        {!collapsed && <div className="win-nav-header">{t("app.workspace")}</div>}
         {topItems.map((item) => {
           const active = activeView === item.id;
           return (
@@ -68,14 +72,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className={`win-nav-item ${activeView === "settings" ? "active" : ""}`}
           disabled={isBusy}
           onClick={() => onSelectView("settings")}
-          aria-label="Cài đặt & Pro Tools"
-          title="Cài đặt & Pro Tools"
+          aria-label={t("nav.settings")}
+          title={t("nav.settings")}
         >
           <span className="win-nav-pill" />
           <span className="win-nav-icon">
             <SettingsIcon size={16} />
           </span>
-          {!collapsed && <span className="win-nav-label">Cài đặt &amp; Pro Tools</span>}
+          {!collapsed && <span className="win-nav-label">{t("nav.settings")}</span>}
         </button>
       </div>
     </aside>

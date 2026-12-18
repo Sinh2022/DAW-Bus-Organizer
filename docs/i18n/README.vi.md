@@ -58,7 +58,7 @@
 | [`docs/images/`](../../docs/images/) | Ảnh chụp giao diện minh họa dùng trong tài liệu |
 | [`engine/`](../../engine/) | Engine xử lý DAW & DSP âm thanh viết bằng Python (`cli.py` JSON-Lines sidecar và `legacy_gui.py`) |
 | [`engine/core/`](../../engine/core/) | Tầng điều phối: phân loại 13 nhóm Bus (`classifier.py`), điều phối DAW (`dispatcher.py`), đọc thông số project/WAV (`inspector.py`), tạo project multitrack (`multitrack.py`) và nạp tài nguyên (`resources.py`) |
-| [`engine/daws/`](../../engine/daws/) | Bộ đọc/ghi định dạng gốc cho Nuendo/Cubase, FL Studio 25, Ableton Live, REAPER, DAWproject, Waveform, Ardour, Studio One và Pro Tools |
+| [`engine/daws/`](../../engine/daws/) | Bộ đọc/ghi định dạng gốc cho Nuendo/Cubase, FL Studio 25, Ableton Live, REAPER, DAWproject, Waveform, Ardour và Studio One |
 | [`engine/dsp/`](../../engine/dsp/) | Thư viện DSP thuần Python: đo BPM (`tempo.py`), đo Key/Camelot (`key_detect.py`), cắt im lặng gom nhóm (`silence.py`), nhận diện cấu trúc bài (`structure.py`) và Auto Gain-Staging (`gainstage.py`) |
 | [`installer/`](../../installer/) | Mã nguồn bộ cài WinForms cũ (`SetupApp.cs`), script tạo icon (`make_icon.py`) và tạo template DAW (`build_templates.py`) |
 | [`scripts/`](../../scripts/) | Script PowerShell tự động build sidecar và bộ cài NSIS (`build-engine.ps1`, `build-desktop.ps1`) |
@@ -68,7 +68,7 @@
 
 ## Các DAW hỗ trợ
 
-Nuendo (`.npr`), Cubase (`.cpr`), FL Studio 25 (`.flp`), Studio One / Bitwig (`.dawproject`), Ableton Live (`.als`), REAPER (`.rpp`), Tracktion Waveform (`.tracktionedit`), Ardour / Mixbus (`.ardour`), cùng công cụ kiểm tra Pro Tools (`.txt` / PTSL).
+Nuendo (`.npr`), Cubase (`.cpr`), FL Studio 25 (`.flp`), Studio One / Bitwig (`.dawproject`), Ableton Live (`.als`), REAPER (`.rpp`), Tracktion Waveform (`.tracktionedit`), Ardour / Mixbus (`.ardour`).
 
 ## Cài đặt & Tài liệu chi tiết
 

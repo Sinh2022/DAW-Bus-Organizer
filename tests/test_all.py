@@ -861,7 +861,7 @@ def test_multitrack_creation_all_8_daws():
     print("[PASS] test_multitrack_creation_all_8_daws (all 8 DAWs + real 27-stem 67 BPM + custom out_dir/subfolder/copy_audio + subset)")
 
 
-def test_studio_one_and_protools():
+def test_studio_one_song():
     with tempfile.TemporaryDirectory() as tmp:
         song_in = os.path.join(tmp, "demo.song")
         song_xml = b'<Song><AudioTrack name="Kick"/><AudioTrack name="Vocal"/></Song>'
@@ -873,22 +873,31 @@ def test_studio_one_and_protools():
         except UnsupportedDAWError as exc:
             assert "DAWproject" in str(exc) and "Kick" in str(exc)
 
-        ptx_in = os.path.join(tmp, "demo.ptx")
-        with open(ptx_in, "wb") as f:
-            f.write(b"PTX")
-        try:
-            organize_project(ptx_in)
-            raise AssertionError("Expected UnsupportedDAWError for .ptx")
-        except UnsupportedDAWError as exc:
-            assert "PTSL" in str(exc)
+    print("[PASS] test_studio_one_song")
 
-        pt_txt = os.path.join(tmp, "session.txt")
-        with open(pt_txt, "w", encoding="utf-8") as f:
-            f.write("SESSION NAME:\tDemo\nTRACK NAME:\tKick (Stereo)\nTRACK NAME:\tBass (Mono)\nTRACK NAME:\tLead Vocal (Stereo)\n")
-        res = organize_project(pt_txt)
-        assert res["daw"] == "Pro Tools (Session Info .txt)"
-        assert "DRUM BUS" in res["groups"] and "BASS BUS" in res["groups"]
-    print("[PASS] test_studio_one_and_protools")
+
+def test_github_reporter():
+    from engine.core.github_reporter import build_github_issue_url, sanitize_for_github, submit_github_issue
+
+    dirty = r"Error opening C:\Users\Admin\Documents\secret.npr with ghp_1234567890abcdef"
+    clean = sanitize_for_github(dirty)
+    assert "Admin" not in clean and "ghp_" not in clean
+    assert "<USER>" in clean and "<REDACTED_TOKEN>" in clean
+
+    res = submit_github_issue(
+        kind="bug",
+        title="Sample crash",
+        description=dirty,
+        logs=[dirty],
+        dry_run=True,
+    )
+    assert res["submitted"] is False
+    assert res["mode"] == "browser_url"
+    assert res["issue_url"].startswith("https://github.com/Sinh2022/Porgan/issues/new?")
+    assert "Admin" not in res["body"]
+    url2 = build_github_issue_url("Test", "x" * 10000, ["bug"])
+    assert len(url2) <= 6500
+    print("[PASS] test_github_reporter")
 
 
 def test_bus_overrides_and_inspector():
@@ -936,7 +945,7 @@ def test_bus_overrides_and_inspector():
         # Smoke test engine.cli JSON output
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         proc = subprocess.run(
-            [sys.executable, "-m", "engine.cli", "ptsl-status"],
+            [sys.executable, "-m", "engine.cli", "github-status"],
             cwd=root_dir,
             capture_output=True,
             text=True,
@@ -944,7 +953,7 @@ def test_bus_overrides_and_inspector():
             check=True,
         )
         parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-        assert parsed["ok"] is True and "PTSL" in parsed["data"]["guidance"]
+        assert parsed["ok"] is True and parsed["data"]["repo"] == "Sinh2022/Porgan"
 
     print("[PASS] test_bus_overrides_and_inspector")
 
@@ -1490,7 +1499,8 @@ if __name__ == "__main__":
     test_ardour()
     test_flstudio()
     test_multitrack_creation_all_8_daws()
-    test_studio_one_and_protools()
+    test_studio_one_song()
+    test_github_reporter()
     test_bus_overrides_and_inspector()
     test_expanded_taxonomy_and_custom_buses()
     test_song_structure_detection()
@@ -1498,4 +1508,4 @@ if __name__ == "__main__":
     test_nuendo_markers_and_clip_gain_binary()
     test_multidaw_markers_and_gainstage()
     test_phrase_first_cymbal_roll_and_overhang()
-    print("\nALL 18 TESTS PASSED!")
+    print("\nALL 19 TESTS PASSED!")

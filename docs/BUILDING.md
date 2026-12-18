@@ -16,7 +16,7 @@
 python tests/test_all.py
 ```
 
-All 18 test groups (BPM & Key detection, Nuendo/Cubase, DAWproject, Ableton, REAPER, Waveform, Ardour, FL Studio 25 + Edlan demo, 8-DAW multitrack creation + `copy_audio`, Studio One/Pro Tools, Bus Overrides, 13-family Taxonomy & Custom Buses, Song Structure, Auto Gain-Staging, Nuendo binary clip-gain/markers, Multi-DAW markers/gain-staging, and Phrase-First cymbal/overhang safety) should pass with `ALL 18 TESTS PASSED!`.
+All 19 test groups (BPM & Key detection, Nuendo/Cubase, DAWproject, Ableton, REAPER, Waveform, Ardour, FL Studio 25 + Edlan demo, 8-DAW multitrack creation + `copy_audio`, Studio One `.song`, GitHub Reporter, Bus Overrides, 13-family Taxonomy & Custom Buses, Song Structure, Auto Gain-Staging, Nuendo binary clip-gain/markers, Multi-DAW markers/gain-staging, and Phrase-First cymbal/overhang safety) should pass with `ALL 19 TESTS PASSED!`.
 
 ---
 

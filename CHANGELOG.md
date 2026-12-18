@@ -40,7 +40,7 @@ All notable changes to **Porgan** are documented in this file.
 - **High-Precision BPM & Musical Key Engine (`engine/dsp/tempo.py`, `engine/dsp/key_detect.py`)**:
   - Upgraded BPM estimator with duration-consensus dry stem filtering, 5 ms adaptive onset flux, FFT-accelerated autocorrelation, and `2:1` octave disambiguation.
   - Added pure-Python 4096-pt HPCP Key + Camelot detector with `A4` tuning calibration and bass/cadence weighting.
-- **Honest DAW Capability Matrix & Accessibility**: Added DAW support matrix and copyable PTSL guidance in Settings, per-entry Recent removal, `:focus-visible` outlines, `aria-label`s, and `prefers-reduced-motion` support.
+- **Honest DAW Capability Matrix & Accessibility**: Added DAW support matrix in Settings, per-entry Recent removal, `:focus-visible` outlines, `aria-label`s, and `prefers-reduced-motion` support.
 
 ---
 
@@ -48,7 +48,7 @@ All notable changes to **Porgan** are documented in this file.
 
 ### Added
 - **Tauri 2.0 + WinUI 3 Fluent Design 2 Desktop App**:
-  - Native Windows 11 Dark Mica backdrop, custom frameless titlebar, and Fluent `NavigationView` sidebar (`Sắp xếp Project`, `Tạo từ Multitrack`, `Gần đây`, `Cài đặt & Pro Tools`).
+  - Native Windows 11 Dark Mica backdrop, custom frameless titlebar, and Fluent `NavigationView` sidebar (`Organize Project`, `Create from Multitrack`, `Recent`, `Settings`).
   - **Interactive Bus Preview Board**: Inspect all tracks grouped by Bus with DAW color stripes, search/filter, and reassign individual tracks to any Bus before exporting (`bus_override_scope`).
   - **Quick 1-Click Toggle**: Choose between reviewing the Bus Preview Board or immediately running organization on drag-and-drop.
   - **Multitrack Output Controls**: Dedicated Output Folder picker (defaulting to `Documents\Porgan Projects`), `Create Project Subfolder`, and `Copy WAVs into Audio/` option with live destination preview.

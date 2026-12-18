@@ -1,32 +1,55 @@
 import React from "react";
-import { LogEntry } from "../types";
+import { createT } from "../i18n";
+import { GitHubReportKind, LanguageCode, LogEntry } from "../types";
 
 interface LogDrawerProps {
   open: boolean;
   entries: LogEntry[];
+  lang?: LanguageCode;
+  onReportToGitHub: (prefill?: { kind: GitHubReportKind; title?: string; errorText?: string }) => void;
   onClear: () => void;
   onClose: () => void;
 }
 
-export const LogDrawer: React.FC<LogDrawerProps> = ({ open, entries, onClear, onClose }) => {
+export const LogDrawer: React.FC<LogDrawerProps> = ({
+  open,
+  entries,
+  lang = "en-US",
+  onReportToGitHub,
+  onClear,
+  onClose,
+}) => {
   if (!open) return null;
+  const t = createT(lang);
 
   return (
     <div className="log-drawer">
       <div className="log-drawer-header">
-        <span className="log-drawer-title">Nhật ký xử lý ({entries.length})</span>
+        <span className="log-drawer-title">{t("log.title", { count: entries.length })}</span>
         <div className="log-drawer-actions">
-          <button className="win-link-btn" onClick={onClear}>
-            Xóa nhật ký
+          <button
+            type="button"
+            className="win-link-btn"
+            onClick={() =>
+              onReportToGitHub({
+                kind: "log",
+                title: "Diagnostic log report",
+              })
+            }
+          >
+            {t("log.reportAll")}
           </button>
-          <button className="win-link-btn" onClick={onClose}>
-            Thu gọn
+          <button type="button" className="win-link-btn" onClick={onClear}>
+            {t("log.clear")}
+          </button>
+          <button type="button" className="win-link-btn" onClick={onClose}>
+            {t("log.close")}
           </button>
         </div>
       </div>
       <div className="log-drawer-body">
         {entries.length === 0 ? (
-          <div className="log-empty">Chưa có nhật ký xử lý nào.</div>
+          <div className="log-empty">{t("log.empty")}</div>
         ) : (
           entries.map((entry) => (
             <div
@@ -36,6 +59,21 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({ open, entries, onClear, on
             >
               <span className="log-time">{entry.time}</span>
               <span className="log-msg">{entry.text}</span>
+              {entry.level === "error" && (
+                <button
+                  type="button"
+                  className="win-link-btn log-report-inline"
+                  onClick={() =>
+                    onReportToGitHub({
+                      kind: "bug",
+                      title: entry.text.slice(0, 72),
+                      errorText: entry.text,
+                    })
+                  }
+                >
+                  {t("log.reportLine")}
+                </button>
+              )}
             </div>
           ))
         )}

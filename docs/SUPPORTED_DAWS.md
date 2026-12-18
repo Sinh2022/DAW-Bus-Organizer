@@ -10,11 +10,10 @@
 | **Cockos REAPER** | `.rpp` | ✅ | ✅ | Folder `ISBUS 1`/`2` + `PEAKCOL` | ✅ | ✅ (`TEMPO`) | ✅ (`ITEM` split + `FADEIN`/`FADEOUT`) | ✅ (`MARKER`) | ✅ (`VOLPAN`) |
 | **Tracktion Waveform** | `.tracktionedit` | ✅ | ✅ | `FOLDERTRACK` hierarchy + `colour` | ✅ | ✅ (`TEMPOSEQUENCE`) | ✅ (`AUDIOCLIP` split + `fadeIn`/`fadeOut`) | ✅ (`<MARKERTRACK>`) | ✅ (`gain`) |
 | **Ardour / Harrison Mixbus** | `.ardour` | ✅ | ✅ | Bus `Route` + `IO` sends + `PresentationInfo` ordering | ✅ | ✅ (`TempoMap`) | ✅ (`Region` split + fade lengths) | ✅ (`<Locations>`) | ✅ (`scale-amplitude`) |
-| **Avid Pro Tools** | `.txt` / `.ptx` | `.txt` Analysis | — | Text Bus Report / PTSL Guidance | — | — | — | — | — |
 | **PreSonus Studio One (Legacy)** | `.song` | Inspection | — | Recommends `.dawproject` export | — | — | — | — | — |
 
 ## Format-Specific Notes
 
 - **Nuendo / Cubase (`.npr` / `.cpr`)**: Binary RIF2 `ARCH` parser/rebuilder preserves project integrity (`0` crossings, `0` forward `REF`s, synchronized `MRoot` track table and `ElastiquePreset` pointers), writes visible `MMarkerTrackEvent` ("SONG STRUCTURE") tracks, and updates per-clip float32 clip gain cleanly alongside `MFadeIn`/`MFadeOut`. Unnamed tracks fall back to their linked audio clip filename.
 - **FL Studio (`.flp`)**: Pure-Python TLV parser/writer supports FL Studio 25 Playlist Tracks (`id=238`, `43`, `239`), dynamic Mixer Insert counts (`id=103`), and Playlist Time Markers (`148..205`). Channels are linked cleanly to dedicated Mixer Inserts and routed into Bus Inserts.
-- **Pro Tools (`.ptx`) & Studio One (`.song`)**: `.ptx` is encrypted/proprietary, so dropping `.ptx` displays setup instructions for **Avid PTSL** or **Session Info `.txt`** export; dropping `.song` parses `song.xml` track names and guides exporting `.dawproject` from Studio One 6.5+/7 for full round-trip editing.
+- **Studio One (`.song`)**: Dropping `.song` parses `song.xml` track names and guides exporting `.dawproject` from Studio One 6.5+/7 for full round-trip editing.

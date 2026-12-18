@@ -33,7 +33,6 @@ from engine.daws.flstudio import (
     _extract_channels,
     _parse_flp_events,
 )
-from engine.daws.protools_ptsl import analyze_protools_session_text, get_protools_ptx_guidance
 from engine.daws.studio_one import analyze_studio_one_song
 from engine.core.multitrack import TARGET_DAWS, collect_multitrack_wavs, get_default_projects_dir
 
@@ -409,38 +408,11 @@ def inspect_daw_project(in_path: str, group_vocals: bool = False) -> dict:
     ext = ext.lower()
     proj_name = os.path.splitext(os.path.basename(in_path))[0]
 
-    if ext == ".ptx":
-        raise ValueError(get_protools_ptx_guidance())
     if ext == ".song":
         info = analyze_studio_one_song(in_path, group_vocals=group_vocals)
         raise ValueError(info["message"])
 
-    if ext == ".txt":
-        res = analyze_protools_session_text(in_path, group_vocals=group_vocals)
-        tracks_out = []
-        idx = 0
-        for bname, trks in res["groups"].items():
-            for t in trks:
-                tracks_out.append(
-                    {
-                        "id": f"trk_{idx}",
-                        "name": t,
-                        "auto_bus": None if bname == "VOCAL" else bname,
-                        "bus": None if bname == "VOCAL" else bname,
-                        "hex_color": _bus_color_hex(None if bname == "VOCAL" else bname),
-                        "wav_path": None,
-                    }
-                )
-                idx += 1
-        data = {
-            "daw": res["daw"],
-            "bpm": None,
-            "bpm_is_default": False,
-            "time_sig": "4/4",
-            "wav_paths": [],
-            "tracks": tracks_out,
-        }
-    elif ext in (".npr", ".cpr"):
+    if ext in (".npr", ".cpr"):
         data = _inspect_nuendo_cubase(in_path, ext, group_vocals)
     elif ext == ".flp":
         data = _inspect_flp(in_path, group_vocals)
