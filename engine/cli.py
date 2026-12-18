@@ -1,0 +1,308 @@
+import argparse
+import json
+import os
+import sys
+from typing import Optional
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from engine.dsp.gainstage import GainStageConfig, analyze_project_gain_staging
+from engine.dsp.silence import SilenceConfig
+from engine.dsp.structure import detect_song_structure
+from engine.dsp.tempo import detect_bpm_detailed, detect_bpm_from_wavs
+from engine.dsp.key_detect import detect_key_from_wavs
+from engine.core.classifier import bus_override_scope, get_active_vocal_bus_name, list_bus_definitions
+from engine.core.dispatcher import UnsupportedDAWError, apply_gain_staging_project, organize_project
+from engine.daws.protools_ptsl import get_protools_ptx_guidance
+from engine.core.multitrack import (
+    TARGET_DAWS,
+    create_projects_from_multitrack,
+    get_default_projects_dir,
+)
+from engine.core.inspector import inspect_daw_project, inspect_multitrack_inputs
+
+
+def _emit(payload: dict):
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _emit_progress(step: str, pct: int, msg: str):
+    _emit({"type": "progress", "step": step, "pct": pct, "msg": msg})
+
+
+def _parse_silence_cfg(raw: Optional[dict]) -> SilenceConfig:
+    d = raw or {}
+    bpm_ov = d.get("bpm_override")
+    if bpm_ov is not None:
+        try:
+            bpm_ov = float(bpm_ov)
+            if not (20.0 <= bpm_ov <= 300.0):
+                bpm_ov = None
+        except (TypeError, ValueError):
+            bpm_ov = None
+    return SilenceConfig(
+        enabled=bool(d.get("enabled", True)),
+        threshold_db=float(d.get("threshold_db", -60.0)),
+        min_silence_sec=max(0.2, float(d.get("min_silence_sec", 4.0))),
+        fade_in_ms=max(0.0, float(d.get("fade_in_ms", 15.0))),
+        fade_out_ms=max(0.0, float(d.get("fade_out_ms", 30.0))),
+        align_window_sec=max(0.0, float(d.get("align_window_sec", 4.0))),
+        grid_snap=str(d.get("grid_snap", "bar")),
+        auto_tempo=bool(d.get("auto_tempo", True)),
+        bpm_override=bpm_ov,
+    )
+
+
+def _parse_gainstage_cfg(raw: Optional[dict]) -> GainStageConfig:
+    d = raw or {}
+    return GainStageConfig(
+        enabled=bool(d.get("enabled", True)),
+        target_lufs=float(d.get("target_lufs", -18.0)),
+        target_peak_db=float(d.get("target_peak_db", -8.0)),
+        peak_ceiling_db=float(d.get("peak_ceiling_db", -3.0)),
+        window_bars=int(d.get("window_bars", 8)),
+        min_gain_diff_db=float(d.get("min_gain_diff_db", 1.5)),
+        phrase_hold_diff_db=float(d.get("phrase_hold_diff_db", 4.0)),
+        fade_ms=max(0.0, float(d.get("fade_ms", 10.0))),
+        phrase_safe=bool(d.get("phrase_safe", True)),
+    )
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "command",
+        choices=[
+            "default-paths",
+            "ptsl-status",
+            "inspect-project",
+            "inspect-multitrack",
+            "detect-bpm",
+            "analyze-audio",
+            "detect-structure",
+            "analyze-gainstage",
+            "run-gainstage",
+            "organize",
+            "create-multitrack",
+        ],
+    )
+    parser.add_argument("--request", default=None)
+    args = parser.parse_args()
+
+    req: dict = {}
+    if args.request:
+        with open(args.request, "r", encoding="utf-8-sig") as f:
+            req = json.load(f)
+
+    try:
+        if args.command == "default-paths":
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {
+                        "default_projects_dir": get_default_projects_dir(),
+                        "buses": list_bus_definitions(),
+                        "target_daws": TARGET_DAWS,
+                    },
+                }
+            )
+            return
+
+        if args.command == "ptsl-status":
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {"guidance": get_protools_ptx_guidance()},
+                }
+            )
+            return
+
+        if args.command == "inspect-project":
+            with bus_override_scope(None, custom_buses=req.get("custom_buses")):
+                data = inspect_daw_project(
+                    req["path"],
+                    group_vocals=bool(req.get("group_vocals", False)),
+                )
+            _emit({"type": "result", "ok": True, "data": data})
+            return
+
+        if args.command == "inspect-multitrack":
+            with bus_override_scope(None, custom_buses=req.get("custom_buses")):
+                data = inspect_multitrack_inputs(
+                    req["inputs"],
+                    group_vocals=bool(req.get("group_vocals", False)),
+                )
+            _emit({"type": "result", "ok": True, "data": data})
+            return
+
+        if args.command == "detect-bpm":
+            wav_paths = [p for p in req.get("wav_paths", []) if p]
+            bpm, score = detect_bpm_from_wavs(wav_paths) if wav_paths else (120.0, 0.0)
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {"bpm": round(float(bpm), 2), "score": round(float(score), 4)},
+                }
+            )
+            return
+
+        if args.command == "analyze-audio":
+            wav_paths = [p for p in req.get("wav_paths", []) if p]
+            bpm_info = detect_bpm_detailed(wav_paths)
+            key_info = detect_key_from_wavs(wav_paths)
+            sections_out = None
+            if req.get("include_structure") and wav_paths:
+                track_meta = req.get("track_meta")
+                struct_inputs = track_meta if track_meta else wav_paths
+                bpm_for_struct = float(req.get("bpm_override") or bpm_info["bpm"] or 120.0)
+                sections_out = [s.to_dict() for s in detect_song_structure(struct_inputs, bpm_for_struct)]
+            _emit(
+                {
+                    "type": "result",
+                    "ok": True,
+                    "data": {
+                        **bpm_info,
+                        "key": key_info["key"],
+                        "key_short": key_info["short"],
+                        "camelot": key_info["camelot"],
+                        "key_confidence": key_info["confidence"],
+                        "a4_hz": key_info["a4_hz"],
+                        "alt_key": key_info["alt_key"],
+                        "alt_short": key_info["alt_short"],
+                        "alt_camelot": key_info["alt_camelot"],
+                        "sections": sections_out,
+                    },
+                }
+            )
+            return
+
+        if args.command == "detect-structure":
+            bpm_val = float(req.get("bpm") or 120.0)
+            ts_num = int(req.get("time_sig_num") or 4)
+            ts_den = int(req.get("time_sig_den") or 4)
+            items = req.get("tracks") or req.get("wav_paths") or []
+            if req.get("project_path"):
+                with bus_override_scope(None, custom_buses=req.get("custom_buses")):
+                    insp = inspect_daw_project(req["project_path"], group_vocals=True)
+                bpm_val = float(insp.get("bpm") or bpm_val)
+                ts_parts = str(insp.get("time_sig") or "4/4").split("/")
+                ts_num = int(ts_parts[0]) if ts_parts[0].isdigit() else 4
+                ts_den = int(ts_parts[1]) if len(ts_parts) > 1 and ts_parts[1].isdigit() else 4
+                items = [
+                    {"wav_path": t["wav_path"], "bus": t.get("bus") or "FX BUS", "name": t["name"]}
+                    for t in insp.get("tracks", [])
+                    if t.get("wav_path")
+                ]
+            sections = [s.to_dict() for s in detect_song_structure(items, bpm_val, ts_num, ts_den)]
+            _emit({"type": "result", "ok": True, "data": {"sections": sections, "bpm": bpm_val, "time_sig": f"{ts_num}/{ts_den}"}})
+            return
+
+        if args.command == "analyze-gainstage":
+            gcfg = _parse_gainstage_cfg(req.get("gain_cfg"))
+            _emit_progress("analyze", 30, "Đang phân tích cấu trúc & đo LUFS / Peak từng đoạn...")
+            with bus_override_scope(None, custom_buses=req.get("custom_buses")):
+                data = analyze_project_gain_staging(
+                    req["path"],
+                    cfg=gcfg,
+                    sections_override=req.get("sections_override"),
+                    mode_overrides=req.get("mode_overrides"),
+                )
+            _emit_progress("done", 100, "Phân tích Gain-Staging hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": data})
+            return
+
+        if args.command == "run-gainstage":
+            gcfg = _parse_gainstage_cfg(req.get("gain_cfg"))
+            _emit_progress("analyze", 25, "Đang đo Integrated Loudness (-18 LUFS) & Peak (-8 dBFS)...")
+            _emit_progress("write", 70, "Đang ghi Clip Gain & Marker vào project DAW...")
+            with bus_override_scope(None, custom_buses=req.get("custom_buses")):
+                res = apply_gain_staging_project(
+                    req["path"],
+                    gain_cfg=gcfg,
+                    sections_override=req.get("sections_override"),
+                    mode_overrides=req.get("mode_overrides"),
+                    update_markers=bool(req.get("update_markers", True)),
+                    overwrite=bool(req.get("overwrite", False)),
+                )
+            _emit_progress("done", 100, "Gain-Staging hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "organize":
+            overrides = req.get("bus_overrides") or {}
+            custom_buses = req.get("custom_buses")
+            scfg = _parse_silence_cfg(req.get("silence_cfg"))
+            _emit_progress("load", 15, "Đang đọc cấu trúc project DAW...")
+            _emit_progress("process", 45, "Đang gom Bus, đo Tempo & cắt im lặng bám Grid...")
+            with bus_override_scope(overrides, custom_buses=custom_buses):
+                vocal_name = get_active_vocal_bus_name()
+                eff_group_vocals = (
+                    bool(req.get("group_vocals", False))
+                    or (vocal_name in overrides.values())
+                    or ("VOCAL BUS" in overrides.values())
+                )
+                res = organize_project(
+                    req["path"],
+                    color_children=bool(req.get("color_children", True)),
+                    group_vocals=eff_group_vocals,
+                    overwrite=bool(req.get("overwrite", False)),
+                    silence_cfg=scfg,
+                    detect_markers=bool(req.get("detect_markers", True)),
+                    markers_override=req.get("markers_override"),
+                )
+            _emit_progress("write", 90, "Đang hoàn thiện file đầu ra...")
+            _emit_progress("done", 100, "Hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+        if args.command == "create-multitrack":
+            overrides = req.get("bus_overrides") or {}
+            custom_buses = req.get("custom_buses")
+            scfg = _parse_silence_cfg(req.get("silence_cfg"))
+            _emit_progress("scan", 15, "Đang quét danh sách file WAV multitrack...")
+            _emit_progress("tempo", 35, "Đang đo Tempo & phân tích khoảng im lặng...")
+            _emit_progress("build", 65, "Đang tạo project cho các DAW đã chọn...")
+            with bus_override_scope(overrides, custom_buses=custom_buses):
+                vocal_name = get_active_vocal_bus_name()
+                eff_group_vocals = (
+                    bool(req.get("group_vocals", False))
+                    or (vocal_name in overrides.values())
+                    or ("VOCAL BUS" in overrides.values())
+                )
+                res = create_projects_from_multitrack(
+                    req["inputs"],
+                    req["target_daws"],
+                    out_dir=req.get("out_dir"),
+                    project_name=req.get("project_name"),
+                    color_children=bool(req.get("color_children", True)),
+                    group_vocals=eff_group_vocals,
+                    silence_cfg=scfg,
+                    bpm_override=scfg.bpm_override,
+                    create_subfolder=bool(req.get("create_subfolder", True)),
+                    copy_audio=bool(req.get("copy_audio", False)),
+                    detect_markers=bool(req.get("detect_markers", True)),
+                    markers_override=req.get("markers_override"),
+                )
+            _emit_progress("done", 100, "Tạo Project hoàn tất!")
+            _emit({"type": "result", "ok": True, "data": res})
+            return
+
+    except UnsupportedDAWError as exc:
+        _emit({"type": "result", "ok": False, "unsupported": True, "error": str(exc)})
+    except Exception as exc:
+        _emit({"type": "result", "ok": False, "unsupported": False, "error": str(exc)})
+
+
+if __name__ == "__main__":
+    main()
