@@ -439,15 +439,23 @@ def inspect_daw_project(in_path: str, group_vocals: bool = False) -> dict:
 def inspect_multitrack_inputs(inputs: list[str], group_vocals: bool = False) -> dict:
     wav_infos, def_out_dir, def_proj_name = collect_multitrack_wavs(inputs)
     tracks_out = []
+    total_wav_bytes = 0
     for idx, info in enumerate(wav_infos):
         entry = _make_track_entry(idx, info["stem"], info["path"], group_vocals)
         entry["filename"] = info["filename"]
         entry["duration_sec"] = round(float(info.get("duration", 0.0)), 2)
         entry["sr"] = int(info.get("sr", 44100))
+        try:
+            sz = os.path.getsize(info["path"])
+        except OSError:
+            sz = 0
+        entry["size_bytes"] = sz
+        total_wav_bytes += sz
         tracks_out.append(entry)
 
     return {
         "wav_count": len(wav_infos),
+        "total_wav_bytes": total_wav_bytes,
         "source_dir": os.path.dirname(wav_infos[0]["path"]),
         "fallback_out_dir": def_out_dir,
         "default_out_dir": get_default_projects_dir(),

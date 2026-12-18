@@ -236,6 +236,13 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
     return tracks.filter((t) => !excludedTrackKeys.has(trackKeyOf(t))).length;
   }, [isSelectable, tracks, excludedTrackKeys]);
 
+  const selectedCopyBytes = useMemo(() => {
+    return tracks.reduce((acc, t) => {
+      if (isSelectable && excludedTrackKeys.has(trackKeyOf(t))) return acc;
+      return acc + (t.size_bytes || 0);
+    }, 0);
+  }, [isSelectable, tracks, excludedTrackKeys]);
+
   const { poolTracks, filteredKeys } = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list: TrackItem[] = [];
@@ -1251,7 +1258,12 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   checked={mtCopyAudio}
                   onChange={(e) => onToggleMtCopyAudio?.(e.target.checked)}
                 />
-                <span>Copy WAV</span>
+                <span>
+                  Copy WAV
+                  {mtCopyAudio && selectedCopyBytes > 0
+                    ? ` (~${(selectedCopyBytes / (1024 * 1024)).toFixed(1)} MB)`
+                    : ""}
+                </span>
               </label>
             </div>
 

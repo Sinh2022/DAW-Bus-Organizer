@@ -33,7 +33,7 @@
 - **Section-Aware Auto Gain-Staging (`-18 LUFS` / `-8 dBFS Peak`)** — Optional post-export prompt & dedicated **`Gain-Staging`** workspace (`engine/dsp/gainstage.py`) with ITU-R BS.1770-4 loudness metering, 8-bar pattern windows, and **Phrase-Safe** anti-mid-note-slicing protection.
 - **Group-Aligned, Tempo-Grid Snapped Silence Cutter** — Trims silent regions (`engine/dsp/silence.py`), aligns cut IN/OUT boundaries across instruments in the same Bus (so drum kit elements or layered guitars stay visually aligned), snaps cuts to musical grid (`1 Bar`, `1/2 Bar`, `1 Beat`, `1/2 Beat`), and writes **native DAW Fade-In / Fade-Out** curves.
 - **Multitrack → New DAW Project Creator** — Build brand-new organized projects from raw `.wav` stems across **8 DAW formats** simultaneously, with a dedicated **Output Folder picker**, optional **Project Subfolder**, and **Copy WAVs to `Audio/`** self-contained export.
-- **Native Windows 11 Desktop Experience** — Built on **Tauri 2.0** (Rust + WebView2 + native Dark Mica) and **WinUI 3 Fluent Design 2** with persistent settings and Recent Projects history.
+- **Native Windows 11 Desktop Experience (36 Languages)** — Built on **Tauri 2.0** (Rust + WebView2 + native Dark/Light Mica + System Tray) and **WinUI 3 Fluent Design 2**, featuring an 11-category **Centralized Settings Center** (atomic persistence, `.bak` backup verification, custom Bus keywords, advanced DSP parameters, diagnostics bundle, GitHub issue/log reporting) and **36 languages** (`en-US` default, including RTL).
 
 ---
 

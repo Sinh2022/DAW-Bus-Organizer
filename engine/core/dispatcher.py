@@ -19,6 +19,26 @@ class UnsupportedDAWError(Exception):
     pass
 
 
+def _create_verified_backup(in_path: str) -> str:
+    """Create (if absent/empty) and verify a readable .bak backup before overwriting in_path."""
+    bak_path = in_path + ".bak"
+    try:
+        src_size = os.path.getsize(in_path)
+        if not os.path.exists(bak_path) or os.path.getsize(bak_path) == 0:
+            shutil.copy2(in_path, bak_path)
+            if os.path.getsize(bak_path) != src_size:
+                raise RuntimeError("Backup size mismatch")
+        if not os.path.isfile(bak_path) or os.path.getsize(bak_path) <= 0:
+            raise RuntimeError("Backup file missing or empty")
+        with open(bak_path, "rb") as bf:
+            bf.read(16)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Backup verification failed ({bak_path}): {exc}. Aborting overwrite to protect original project."
+        ) from exc
+    return bak_path
+
+
 def compute_output_path(in_path: str, overwrite: bool) -> str:
     if overwrite:
         return in_path
@@ -62,30 +82,33 @@ def organize_project(
         )
 
     out_path = compute_output_path(in_path, overwrite)
+    bak_path: Optional[str] = None
     if overwrite:
-        bak_path = in_path + ".bak"
-        if not os.path.exists(bak_path):
-            shutil.copy2(in_path, bak_path)
+        bak_path = _create_verified_backup(in_path)
 
     if silence_cfg is None:
         silence_cfg = SilenceConfig(enabled=True)
 
     if ext in (".npr", ".cpr"):
-        return organize_cubase_nuendo(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".dawproject":
-        return organize_dawproject(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".als":
-        return organize_ableton(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".rpp":
-        return organize_reaper(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".tracktionedit":
-        return organize_waveform(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".ardour":
-        return organize_ardour(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
-    if ext == ".flp":
-        return organize_flstudio(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+        res = organize_cubase_nuendo(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".dawproject":
+        res = organize_dawproject(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".als":
+        res = organize_ableton(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".rpp":
+        res = organize_reaper(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".tracktionedit":
+        res = organize_waveform(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".ardour":
+        res = organize_ardour(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    elif ext == ".flp":
+        res = organize_flstudio(in_path, out_path, color_children=color_children, group_vocals=group_vocals, silence_cfg=silence_cfg, detect_markers=detect_markers, markers_override=markers_override)
+    else:
+        raise UnsupportedDAWError(f"Định dạng chưa hỗ trợ: {ext}")
 
-    raise UnsupportedDAWError(f"Định dạng chưa hỗ trợ: {ext}")
+    if bak_path:
+        res["backup_path"] = bak_path
+    return res
 
 
 def compute_gainstage_output_path(in_path: str, overwrite: bool) -> str:
@@ -120,10 +143,9 @@ def apply_gain_staging_project(
         mode_overrides=mode_overrides,
     )
     out_path = compute_gainstage_output_path(in_path, overwrite)
+    bak_path: Optional[str] = None
     if overwrite:
-        bak_path = in_path + ".bak"
-        if not os.path.exists(bak_path):
-            shutil.copy2(in_path, bak_path)
+        bak_path = _create_verified_backup(in_path)
 
     tracks = analysis["tracks"]
     markers = analysis["sections"]
@@ -143,4 +165,6 @@ def apply_gain_staging_project(
         res = apply_gain_staging_flstudio(in_path, out_path, tracks, markers=markers, update_markers=update_markers)
 
     res["analysis"] = analysis
+    if bak_path:
+        res["backup_path"] = bak_path
     return res

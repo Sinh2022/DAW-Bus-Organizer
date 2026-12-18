@@ -127,6 +127,22 @@ def _norm_override_key(name: str) -> str:
     return re.sub(r"[\s_-]+", " ", (name or "").strip()).lower()
 
 
+def _clean_keywords(raw_kw) -> list[str]:
+    if not isinstance(raw_kw, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw_kw:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        k = s.lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(s)
+    return out
+
+
 def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
     if not custom_buses:
         return None
@@ -140,7 +156,7 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
         bname = str(item.get("name") or "").strip()
         if not bname:
             continue
-        if bid in _BUILTIN_NAMES and bid not in by_id:
+        if bid in _BUILTIN_NAMES and not bool(item.get("isCustom")) and bid not in by_id:
             by_id[bid] = item
         elif bool(item.get("isCustom")) or (bid and bid not in _BUILTIN_NAMES):
             custom_entries.append(item)
@@ -150,6 +166,8 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
     by_name: dict[str, BusDef] = {}
     enabled_canon: dict[str, BusDef] = {}
     meta: list[dict] = []
+    builtin_kw_rules: list[tuple[str, re.Pattern[str]]] = []
+    custom_kw_rules: list[tuple[str, re.Pattern[str]]] = []
 
     for b in BUS_DEFINITIONS + [VOCAL_BUS_DEF]:
         cfg = by_id.get(b.name)
@@ -159,6 +177,7 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
         if not target_name:
             target_name = b.name
         target_hex = _normalize_hex(str(cfg.get("hex_color") or b.hex_color)) if cfg else b.hex_color
+        kws = _clean_keywords(cfg.get("keywords")) if cfg else []
 
         if target_name == b.name and target_hex == b.hex_color:
             bdef = b
@@ -172,11 +191,14 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
                 "hex_color": bdef.hex_color,
                 "is_custom": False,
                 "enabled": is_enabled,
+                "keywords": kws,
             }
         )
         if is_enabled:
             enabled_canon[b.name] = bdef
             by_name[bdef.name] = bdef
+            if kws:
+                builtin_kw_rules.append((bdef.name, _compile_keywords(kws)))
             if is_vocal:
                 vocal_def = bdef
             else:
@@ -193,6 +215,7 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
             continue
         chex = _normalize_hex(str(item.get("hex_color") or "#60CDFF"))
         is_enabled = bool(item.get("enabled", True))
+        kws = _clean_keywords(item.get("keywords"))
         bdef = make_bus_def(cname, chex)
         cid = str(item.get("id") or f"custom_{cname}")
         meta.append(
@@ -202,10 +225,13 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
                 "hex_color": bdef.hex_color,
                 "is_custom": True,
                 "enabled": is_enabled,
+                "keywords": kws,
             }
         )
         if is_enabled:
             by_name[bdef.name] = bdef
+            if kws:
+                custom_kw_rules.append((bdef.name, _compile_keywords(kws)))
             non_vocal_defs.insert(insert_at, bdef)
             insert_at += 1
 
@@ -237,6 +263,7 @@ def _build_session(custom_buses: Optional[list[dict]]) -> Optional[dict]:
         "canonical_map": canonical_map,
         "all_known_names": all_known_names,
         "meta": meta,
+        "custom_keyword_rules": custom_kw_rules + builtin_kw_rules,
     }
 
 
@@ -705,10 +732,18 @@ def classify_track(name: str, group_vocals: bool = False) -> Optional[str]:
         if k_norm in overrides:
             return overrides[k_norm]
 
+    session = _ACTIVE_BUS_SESSION.get()
+    if session is not None:
+        kw_rules = session.get("custom_keyword_rules") or []
+        if kw_rules:
+            norm = re.sub(r"[-_]+", " ", (name or "")).strip()
+            for bus_name, pat in kw_rules:
+                if pat.search(norm):
+                    return bus_name
+
     canon = _classify_canonical(name, group_vocals)
     if canon is None:
         return None
-    session = _ACTIVE_BUS_SESSION.get()
     if session is not None:
         return session["canonical_map"].get(canon, canon)
     return canon

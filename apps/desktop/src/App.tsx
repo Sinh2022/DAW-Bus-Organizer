@@ -15,10 +15,13 @@ import { GainStageView } from "./components/GainStageView";
 import { GitHubReportModal } from "./components/GitHubReportModal";
 import { ClearIcon, ExternalIcon, FolderIcon, LayersIcon, MusicNoteIcon, PlayIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
 import { LogDrawer } from "./components/LogDrawer";
-import { DEFAULT_SYSTEM_SETTINGS, SettingsView } from "./components/SettingsView";
+import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
-import { createT } from "./i18n";
+import { createT, getLanguageMeta } from "./i18n";
+import { DEFAULT_SYSTEM_SETTINGS } from "./settings/settingsDefaults";
+import { validateBpmOverride, validateGainStageConfig, validateSilenceConfig } from "./settings/settingsValidation";
+import { useSettingsStore } from "./settings/useSettingsStore";
 import {
   AppSettings,
   AppView,
@@ -34,51 +37,11 @@ import {
   InspectedProject,
   LogEntry,
   OrganizeResult,
+  SettingsCategoryId,
   SilenceConfigState,
   SongSection,
-  SystemSettings,
   TrackItem,
 } from "./types";
-
-const DEFAULT_GAINSTAGE: GainStageConfigState = {
-  target_lufs: -18,
-  target_peak_db: -8,
-  peak_ceiling_db: -3,
-  window_bars: 8,
-  min_gain_diff_db: 1.5,
-  phrase_hold_diff_db: 4.0,
-  fade_ms: 10,
-  phrase_safe: true,
-};
-
-const DEFAULT_SETTINGS: AppSettings = {
-  schemaVersion: 6,
-  quickRunOnDrop: false,
-  colorChildren: true,
-  groupVocals: true,
-  overwriteExisting: false,
-  detectMarkers: true,
-  mtOutDir: "",
-  mtCreateSubfolder: true,
-  mtCopyAudio: false,
-  mtTargetDaws: ["nuendo", "flstudio"],
-  busConfigs: BUILTIN_BUS_DEFAULTS,
-  silence: {
-    enabled: true,
-    preset: "standard",
-    threshold_db: -60,
-    min_silence_sec: 4.0,
-    fade_in_ms: 15,
-    fade_out_ms: 30,
-    align_window_sec: 4.0,
-    grid_snap: "bar",
-    auto_tempo: true,
-    bpm_override: "",
-  },
-  gainstage: DEFAULT_GAINSTAGE,
-  system: DEFAULT_SYSTEM_SETTINGS,
-  recent: [],
-};
 
 const DAW_FILTERS = [
   {
@@ -132,9 +95,25 @@ function nowTimeStr(): string {
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<AppView>("existing");
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [defaultOutDir, setDefaultOutDir] = useState<string>("");
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [engineVersion, setEngineVersion] = useState<string>("2.2.0");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>("general");
+
+  const {
+    settings,
+    settingsRef,
+    saveStatus,
+    saveError,
+    lastSavedAt,
+    hasPrevSettings,
+    loadFromDisk,
+    updateSettings: storeUpdateSettings,
+    retrySave,
+    resetCategory,
+    resetAll,
+    importSettingsJson,
+    restorePreviousSettings,
+  } = useSettingsStore(defaultOutDir);
 
   const [inspectedProject, setInspectedProject] = useState<InspectedProject | null>(null);
   const [inspectedMt, setInspectedMt] = useState<InspectedMultitrack | null>(null);
@@ -166,7 +145,6 @@ export const App: React.FC = () => {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logOpen, setLogOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [previewSystem, setPreviewSystem] = useState<SystemSettings | null>(null);
   const [reportModal, setReportModal] = useState<{
     open: boolean;
     kind: GitHubReportKind;
@@ -175,6 +153,11 @@ export const App: React.FC = () => {
   }>({ open: false, kind: "bug" });
   const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
+  const [overwriteConfirm, setOverwriteConfirm] = useState<{
+    kind: "organize" | "gainstage";
+    targetPath: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   const [detectedSections, setDetectedSections] = useState<SongSection[]>([]);
   const [gsAnalysis, setGsAnalysis] = useState<GainStageAnalysis | null>(null);
@@ -191,8 +174,6 @@ export const App: React.FC = () => {
     outputPath: string;
   } | null>(null);
 
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   const isBusyRef = useRef(isBusy);
   isBusyRef.current = isBusy;
   const sceneStateRef = useRef({ activeView, inspectedProject, inspectedMt });
@@ -235,29 +216,27 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const persistSettings = useCallback((next: AppSettings) => {
-    setSettings(next);
-    invoke("save_settings", { settings: next }).catch(() => {});
-  }, []);
+  const persistSettings = useCallback(
+    (next: AppSettings, immediate = true) => {
+      storeUpdateSettings(() => next, { immediate });
+    },
+    [storeUpdateSettings]
+  );
 
   const updateSettings = useCallback(
-    (patch: Partial<AppSettings>) => {
-      const cur = settingsRef.current;
-      let nextBusConfigs = patch.busConfigs ?? cur.busConfigs;
-      if (patch.groupVocals !== undefined && nextBusConfigs) {
-        nextBusConfigs = nextBusConfigs.map((b) =>
-          b.id === "VOCAL BUS" ? { ...b, enabled: patch.groupVocals } : b
-        );
-      }
-      persistSettings({ ...cur, ...patch, busConfigs: nextBusConfigs });
+    (
+      updater: Partial<AppSettings> | ((prev: AppSettings) => AppSettings),
+      opts?: { immediate?: boolean }
+    ) => {
+      storeUpdateSettings(updater, opts);
     },
-    [persistSettings]
+    [storeUpdateSettings]
   );
 
   const activeBusConfigs = settings.busConfigs ?? BUILTIN_BUS_DEFAULTS;
 
   const handleAddCustomBus = useCallback(
-    (rawName: string, hexColor: string): CustomBusConfig | null => {
+    (rawName: string, hexColor: string, keywords?: string[]): CustomBusConfig | null => {
       const cleanName = rawName.trim();
       if (!cleanName) return null;
       const curList = settingsRef.current.busConfigs ?? BUILTIN_BUS_DEFAULTS;
@@ -269,6 +248,7 @@ export const App: React.FC = () => {
         hex_color: hexColor || "#60CDFF",
         isCustom: true,
         enabled: true,
+        keywords: keywords?.filter((k) => k.trim()) || [],
       };
       const fxIdx = curList.findIndex((b) => b.id === "FX BUS");
       const nextList =
@@ -284,7 +264,7 @@ export const App: React.FC = () => {
   const handleUpdateBusConfig = useCallback(
     (
       id: string,
-      patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled">>
+      patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled" | "keywords">>
     ): boolean => {
       const curList = settingsRef.current.busConfigs ?? BUILTIN_BUS_DEFAULTS;
       const target = curList.find((b) => b.id === id);
@@ -310,6 +290,7 @@ export const App: React.FC = () => {
               name: nextName,
               hex_color: patch.hex_color || b.hex_color,
               enabled: nextEnabled,
+              keywords: patch.keywords !== undefined ? patch.keywords : b.keywords,
             }
           : b
       );
@@ -453,11 +434,27 @@ export const App: React.FC = () => {
   }, [persistSettings]);
 
   const updateSilence = useCallback(
-    (patch: Partial<SilenceConfigState>) => {
-      persistSettings({
-        ...settingsRef.current,
-        silence: { ...settingsRef.current.silence, ...patch },
-      });
+    (patch: Partial<SilenceConfigState>, immediate = true) => {
+      persistSettings(
+        {
+          ...settingsRef.current,
+          silence: { ...settingsRef.current.silence, ...patch },
+        },
+        immediate
+      );
+    },
+    [persistSettings]
+  );
+
+  const updateGainStage = useCallback(
+    (patch: Partial<GainStageConfigState>, immediate = true) => {
+      persistSettings(
+        {
+          ...settingsRef.current,
+          gainstage: { ...settingsRef.current.gainstage, ...patch },
+        },
+        immediate
+      );
     },
     [persistSettings]
   );
@@ -472,22 +469,33 @@ export const App: React.FC = () => {
 
   const buildSilencePayload = useCallback(() => {
     const s = settingsRef.current.silence;
-    const parsedBpm = parseFloat(s.bpm_override);
+    const bpmCheck = validateBpmOverride(s.bpm_override);
     return {
       enabled: s.enabled,
       threshold_db: s.threshold_db,
       min_silence_sec: s.min_silence_sec,
+      pad_pre_sec: s.pad_pre_sec,
+      pad_post_sec: s.pad_post_sec,
       fade_in_ms: s.fade_in_ms,
       fade_out_ms: s.fade_out_ms,
       align_window_sec: s.align_window_sec,
       grid_snap: s.grid_snap,
       auto_tempo: s.auto_tempo,
-      bpm_override: !Number.isNaN(parsedBpm) && parsedBpm >= 20 && parsedBpm <= 300 ? parsedBpm : null,
+      bpm_override: bpmCheck.valid ? bpmCheck.value : null,
     };
   }, []);
 
   const executeOrganize = useCallback(
     async (projectPath: string, overridesSnap: Record<string, string | null>) => {
+      const silErrs = validateSilenceConfig(settingsRef.current.silence);
+      delete silErrs.bpm_override;
+      if (settingsRef.current.silence.enabled && Object.keys(silErrs).length > 0) {
+        const firstErr = Object.values(silErrs)[0];
+        setStatusKind("error");
+        setStatusText(firstErr);
+        pushLog(`[VALIDATION] ${firstErr}`, "error");
+        return;
+      }
       setIsBusy(true);
       setProgressPct(10);
       setStatusKind("busy");
@@ -576,6 +584,24 @@ export const App: React.FC = () => {
         setStatusText("Hãy chọn ít nhất 1 DAW đích trước khi xuất.");
         return;
       }
+      const targetOutDir = settingsRef.current.mtOutDir || defaultOutDir;
+      if (targetOutDir.trim()) {
+        try {
+          const dirCheck = await invoke<{ writable: boolean; warning?: string | null }>(
+            "check_dir_writable",
+            { path: targetOutDir }
+          );
+          if (!dirCheck.writable) {
+            const msg = dirCheck.warning || `Output folder is not writable: ${targetOutDir}`;
+            setStatusKind("error");
+            setStatusText(msg);
+            pushLog(`[LỖI THƯ MỤC] ${msg}`, "error");
+            return;
+          }
+        } catch {
+          // ignore if check command unavailable
+        }
+      }
       setIsBusy(true);
       setProgressPct(10);
       setStatusKind("busy");
@@ -613,6 +639,10 @@ export const App: React.FC = () => {
           files: res.outputs.map((o) => ({ daw: o.daw, path: o.output_path })),
         });
         pushLog(`[THÀNH CÔNG] ${res.wav_count} WAV @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
+        if (res.copy_verified) {
+          const mb = (res.copy_verified.bytes / (1024 * 1024)).toFixed(1);
+          pushLog(`Đã sao chép & kiểm tra ${res.copy_verified.files} file WAV (${mb} MB) vào Audio/`, "info");
+        }
         if (res.markers && res.markers.length > 0) {
           pushLog(`Đã tạo ${res.markers.length} Marker cấu trúc bài nhạc`, "info");
         }
@@ -872,6 +902,14 @@ export const App: React.FC = () => {
         overwrite?: boolean;
       }
     ) => {
+      const gsErrs = validateGainStageConfig(settingsRef.current.gainstage);
+      if (Object.keys(gsErrs).length > 0) {
+        const firstErr = Object.values(gsErrs)[0];
+        setStatusKind("error");
+        setStatusText(firstErr);
+        pushLog(`[VALIDATION] ${firstErr}`, "error");
+        return;
+      }
       setIsBusy(true);
       setProgressPct(25);
       setStatusKind("busy");
@@ -940,69 +978,31 @@ export const App: React.FC = () => {
     if (didInitRef.current) return;
     didInitRef.current = true;
     Promise.all([
-      invoke<{ default_projects_dir: string }>("get_default_paths").catch(() => null),
-      invoke<Partial<AppSettings> | null>("load_settings").catch(() => null),
+      invoke<{ default_projects_dir: string; engine_version?: string }>("get_default_paths").catch(() => null),
       invoke<string | null>("get_initial_arg").catch(() => null),
-    ]).then(([pathsData, saved, initialArg]) => {
+    ]).then(async ([pathsData, initialArg]) => {
       const defDir = pathsData?.default_projects_dir || "";
       setDefaultOutDir(defDir);
-      if (saved) {
-        const needsVocalDefaultMigration = !saved.schemaVersion || saved.schemaVersion < 2;
-        const effectiveGroupVocals = needsVocalDefaultMigration ? true : saved.groupVocals ?? true;
-        const needsBusMigration = !saved.schemaVersion || saved.schemaVersion < 4 || !Array.isArray(saved.busConfigs);
-        const savedSys = (saved.system || {}) as Partial<SystemSettings>;
-        const mergedSystem: SystemSettings = {
-          general: { ...DEFAULT_SYSTEM_SETTINGS.general, ...(savedSys.general || {}) },
-          notifications: { ...DEFAULT_SYSTEM_SETTINGS.notifications, ...(savedSys.notifications || {}) },
-          network: {
-            ...DEFAULT_SYSTEM_SETTINGS.network,
-            ...(savedSys.network || {}),
-            customProxy: {
-              ...DEFAULT_SYSTEM_SETTINGS.network.customProxy,
-              ...(savedSys.network?.customProxy || {}),
-            },
-          },
-          updates: { ...DEFAULT_SYSTEM_SETTINGS.updates, ...(savedSys.updates || {}) },
-          privacy: { ...DEFAULT_SYSTEM_SETTINGS.privacy, ...(savedSys.privacy || {}) },
-        };
-        const mergedSettings: AppSettings = {
-          ...DEFAULT_SETTINGS,
-          ...saved,
-          schemaVersion: 6,
-          groupVocals: effectiveGroupVocals,
-          detectMarkers: saved.detectMarkers ?? true,
-          mtOutDir: saved.mtOutDir || defDir,
-          busConfigs: mergeBusConfigs(saved.busConfigs, effectiveGroupVocals),
-          silence: { ...DEFAULT_SETTINGS.silence, ...(saved.silence || {}) },
-          gainstage: { ...DEFAULT_GAINSTAGE, ...(saved.gainstage || {}) },
-          system: mergedSystem,
-          recent: Array.isArray(saved.recent) ? saved.recent : [],
-        };
-        settingsRef.current = mergedSettings;
-        setSettings(mergedSettings);
-        invoke("set_runtime_prefs", {
-          minimizeToTray: mergedSystem.general.minimizeToTray,
-          rememberBounds: mergedSystem.general.rememberWindowBounds,
-        }).catch(() => {});
-        if (needsVocalDefaultMigration || needsBusMigration || !saved.system) {
-          invoke("save_settings", { settings: mergedSettings }).catch(() => {});
-        }
-      } else if (defDir) {
-        const nextSettings = { ...DEFAULT_SETTINGS, mtOutDir: defDir };
-        settingsRef.current = nextSettings;
-        setSettings(nextSettings);
+      if (pathsData?.engine_version) {
+        setEngineVersion(pathsData.engine_version);
       }
-      setSettingsLoaded(true);
+      await loadFromDisk(defDir);
       if (initialArg) {
         handleIncomingPaths([initialArg], false);
       }
     });
-  }, [handleIncomingPaths]);
+  }, [handleIncomingPaths, loadFromDisk]);
 
-  // Apply theme, transparency, and animation hot-reload tokens
-  const effectiveSystem = previewSystem ?? settings.system ?? DEFAULT_SYSTEM_SETTINGS;
+  // Apply theme, transparency, language/RTL, and animation hot-reload tokens
+  const effectiveSystem = settings.system ?? DEFAULT_SYSTEM_SETTINGS;
   const effectiveLang = effectiveSystem.general.language;
   const t = createT(effectiveLang);
+
+  useEffect(() => {
+    const meta = getLanguageMeta(effectiveLang);
+    document.documentElement.lang = meta.code;
+    document.documentElement.dir = meta.dir;
+  }, [effectiveLang]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1349,11 +1349,30 @@ export const App: React.FC = () => {
 
   const handlePrimaryRun = () => {
     if (activeView === "existing" && inspectedProject) {
-      executeOrganize(inspectedProject.path, busOverrides);
+      if (settings.overwriteExisting) {
+        setOverwriteConfirm({
+          kind: "organize",
+          targetPath: inspectedProject.path,
+          onConfirm: () => {
+            setOverwriteConfirm(null);
+            void executeOrganize(inspectedProject.path, busOverrides);
+          },
+        });
+      } else {
+        void executeOrganize(inspectedProject.path, busOverrides);
+      }
     } else if (activeView === "multitrack" && inspectedMt) {
-      executeCreateMultitrack(selectedMtWavPaths, mtProjectName, busOverrides);
+      void executeCreateMultitrack(selectedMtWavPaths, mtProjectName, busOverrides);
     }
   };
+
+  const openSettingsAt = useCallback(
+    (category: SettingsCategoryId) => {
+      setSettingsCategory(category);
+      navigateToView("settings");
+    },
+    [navigateToView]
+  );
 
   return (
     <div className="app-shell">
@@ -1573,9 +1592,7 @@ export const App: React.FC = () => {
               lastResult={gsLastResult}
               recentProjects={settings.recent}
               isBusy={isBusy}
-              onUpdateConfig={(patch) =>
-                updateSettings({ gainstage: { ...settingsRef.current.gainstage, ...patch } })
-              }
+              onUpdateConfig={(patch) => updateGainStage(patch, false)}
               onToggleModeOverride={(trackKey, nextMode) => {
                 const nextOv = { ...gsModeOverrides, [trackKey]: nextMode };
                 setGsModeOverrides(nextOv);
@@ -1607,17 +1624,30 @@ export const App: React.FC = () => {
                 }
               }}
               onApplyGainStage={() => {
-                if (gsAnalysis) {
-                  executeRunGainStage(gsAnalysis.path, {
+                if (!gsAnalysis) return;
+                const run = () =>
+                  void executeRunGainStage(gsAnalysis.path, {
                     sectionsOverride: gsAnalysis.sections,
                     modeOverrides: gsModeOverrides,
                     updateMarkers: gsUpdateMarkers,
                     overwrite: gsOverwrite,
                   });
+                if (gsOverwrite) {
+                  setOverwriteConfirm({
+                    kind: "gainstage",
+                    targetPath: gsAnalysis.path,
+                    onConfirm: () => {
+                      setOverwriteConfirm(null);
+                      run();
+                    },
+                  });
+                } else {
+                  run();
                 }
               }}
               onOpenOutputFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
               onOpenInDaw={(p) => invoke("open_path_default", { path: p }).catch(() => {})}
+              onOpenAdvancedSettings={() => openSettingsAt("gainstage")}
             />
           )}
 
@@ -1695,42 +1725,35 @@ export const App: React.FC = () => {
 
           {activeView === "settings" && (
             <SettingsView
-              system={settings.system || DEFAULT_SYSTEM_SETTINGS}
-              mtOutDir={settings.mtOutDir}
+              settings={settings}
               defaultOutDir={defaultOutDir}
-              onLivePreview={(sysPreview) => setPreviewSystem(sysPreview)}
-              onRevertPreview={() => setPreviewSystem(null)}
-              onCommit={async (nextSystem, nextMtOutDir, closeAfter) => {
-                setPreviewSystem(null);
-                persistSettings({
-                  ...settingsRef.current,
-                  mtOutDir: nextMtOutDir,
-                  system: nextSystem,
-                });
-                invoke("set_runtime_prefs", {
-                  minimizeToTray: nextSystem.general.minimizeToTray,
-                  rememberBounds: nextSystem.general.rememberWindowBounds,
-                }).catch(() => {});
-                invoke("set_startup_enabled", {
-                  enabled: nextSystem.general.launchAtStartup,
-                }).catch(() => {});
-                if (closeAfter) {
-                  handleBack();
-                }
-              }}
-              onCancel={() => {
-                setPreviewSystem(null);
-                handleBack();
-              }}
-              onExportFullSettings={() => ({ ...settingsRef.current })}
-              onImportFullSettings={(imported) => {
-                const merged: AppSettings = {
-                  ...DEFAULT_SETTINGS,
-                  ...(imported as Partial<AppSettings>),
-                  schemaVersion: 6,
-                };
-                persistSettings(merged);
-              }}
+              engineVersion={engineVersion}
+              appVersion="2.2.0"
+              activeCategory={settingsCategory}
+              onSelectCategory={setSettingsCategory}
+              saveStatus={saveStatus}
+              saveError={saveError}
+              lastSavedAt={lastSavedAt}
+              hasPrevSettings={hasPrevSettings}
+              loadedTracks={
+                inspectedProject?.tracks ?? inspectedMt?.tracks ?? null
+              }
+              busOverrides={busOverrides}
+              projectBpm={inspectedProject?.bpm ?? null}
+              detectedBpm={mtDetectedBpm}
+              logs={logs}
+              onUpdateSettings={updateSettings}
+              onUpdateSilence={updateSilence}
+              onUpdateGainStage={updateGainStage}
+              onAddCustomBus={handleAddCustomBus}
+              onUpdateBusConfig={handleUpdateBusConfig}
+              onDeleteCustomBus={handleDeleteCustomBus}
+              onResetBusConfigs={handleResetBusConfigs}
+              onRetrySave={retrySave}
+              onResetCategory={resetCategory}
+              onResetAll={resetAll}
+              onImportSettings={importSettingsJson}
+              onRestorePrevious={restorePreviousSettings}
               onTestSound={() => playFeedbackTone("ok")}
               onOpenReportModal={(kind) =>
                 setReportModal({
@@ -1739,6 +1762,7 @@ export const App: React.FC = () => {
                   title: kind === "feature" ? "" : "Porgan Diagnostic Report",
                 })
               }
+              onOpenGainStageWorkspace={() => navigateToView("gainstage")}
             />
           )}
         </main>
@@ -1875,33 +1899,40 @@ export const App: React.FC = () => {
         lang={effectiveLang}
         mode={activeView === "multitrack" ? "multitrack" : "existing"}
         settings={settings}
-        defaultOutDir={defaultOutDir}
-        busConfigs={activeBusConfigs}
         onUpdateSettings={updateSettings}
         onUpdateSilence={updateSilence}
-        onAddCustomBus={handleAddCustomBus}
-        onUpdateBusConfig={handleUpdateBusConfig}
-        onDeleteCustomBus={handleDeleteCustomBus}
-        onResetBusConfigs={handleResetBusConfigs}
-        onBrowseOutDir={browseOutDir}
-        onResetDefaults={() =>
-          persistSettings({
-            ...settingsRef.current,
-            quickRunOnDrop: false,
-            colorChildren: true,
-            groupVocals: true,
-            overwriteExisting: false,
-            detectMarkers: true,
-            mtOutDir: defaultOutDir,
-            mtCreateSubfolder: true,
-            mtCopyAudio: false,
-            busConfigs: BUILTIN_BUS_DEFAULTS,
-            silence: { ...DEFAULT_SETTINGS.silence },
-            gainstage: { ...DEFAULT_GAINSTAGE },
-          })
-        }
+        onOpenSettingsCategory={openSettingsAt}
         onClose={() => setConfigOpen(false)}
       />
+
+      {overwriteConfirm && (
+        <div className="cfg-modal-backdrop" onClick={() => setOverwriteConfirm(null)}>
+          <div className="cfg-modal io-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+            <h3 className="cfg-title" style={{ marginBottom: 8 }}>
+              {t("overwrite.confirmTitle")}
+            </h3>
+            <p className="io-sub-muted" style={{ marginBottom: 10, lineHeight: 1.5 }}>
+              {t("overwrite.confirmBody")}
+            </p>
+            <div className="st-confirm-paths">
+              <div><strong>Source:</strong> {overwriteConfirm.targetPath}</div>
+              <div><strong>Backup:</strong> {overwriteConfirm.targetPath}.bak</div>
+            </div>
+            <div className="io-btn-row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
+              <button type="button" className="win-btn" onClick={() => setOverwriteConfirm(null)}>
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                className="win-btn win-btn-accent"
+                onClick={overwriteConfirm.onConfirm}
+              >
+                {t("overwrite.confirmProceed")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {gsPrompt && (
         <GainStagePromptModal

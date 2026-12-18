@@ -1,11 +1,62 @@
 export type AppView = "existing" | "multitrack" | "gainstage" | "recent" | "settings";
 
-export type LanguageCode = "en-US" | "vi-VN";
+export type LanguageCode =
+  | "en-US"
+  | "vi-VN"
+  | "zh-CN"
+  | "zh-TW"
+  | "ja-JP"
+  | "ko-KR"
+  | "es-ES"
+  | "fr-FR"
+  | "de-DE"
+  | "pt-BR"
+  | "pt-PT"
+  | "ru-RU"
+  | "it-IT"
+  | "nl-NL"
+  | "pl-PL"
+  | "tr-TR"
+  | "ar-SA"
+  | "hi-IN"
+  | "th-TH"
+  | "id-ID"
+  | "ms-MY"
+  | "fil-PH"
+  | "uk-UA"
+  | "cs-CZ"
+  | "sv-SE"
+  | "da-DK"
+  | "fi-FI"
+  | "nb-NO"
+  | "el-GR"
+  | "he-IL"
+  | "hu-HU"
+  | "ro-RO"
+  | "sk-SK"
+  | "bg-BG"
+  | "hr-HR"
+  | "fa-IR";
+
 export type ThemeMode = "dark" | "light" | "system";
 export type ProxyMode = "none" | "system" | "custom";
 export type ProxyProtocol = "http" | "socks4" | "socks5";
 export type UpdateFrequency = "auto" | "notify" | "manual";
 export type GitHubReportKind = "bug" | "feature" | "log";
+export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
+
+export type SettingsCategoryId =
+  | "general"
+  | "safety"
+  | "dawExport"
+  | "buses"
+  | "tempo"
+  | "silence"
+  | "markers"
+  | "gainstage"
+  | "compatibility"
+  | "networkUpdates"
+  | "diagnostics";
 
 export interface WindowBounds {
   x: number;
@@ -124,6 +175,7 @@ export interface GainStageAnalysis {
 export interface GainStageRunResult {
   daw: string;
   output_path: string;
+  backup_path?: string;
   tracks_processed: number;
   total_clips: number;
   markers_written: number;
@@ -146,6 +198,7 @@ export interface CustomBusConfig {
   hex_color: string;
   isCustom?: boolean;
   enabled?: boolean;
+  keywords?: string[];
 }
 
 export interface TrackItem {
@@ -158,6 +211,7 @@ export interface TrackItem {
   filename?: string;
   duration_sec?: number;
   sr?: number;
+  size_bytes?: number;
 }
 
 export interface InspectedProject {
@@ -175,6 +229,7 @@ export interface InspectedProject {
 
 export interface InspectedMultitrack {
   wav_count: number;
+  total_wav_bytes?: number;
   source_dir: string;
   fallback_out_dir: string;
   default_out_dir: string;
@@ -190,6 +245,8 @@ export interface SilenceConfigState {
   preset: "natural" | "standard" | "tight" | "custom";
   threshold_db: number;
   min_silence_sec: number;
+  pad_pre_sec: number;
+  pad_post_sec: number;
   fade_in_ms: number;
   fade_out_ms: number;
   align_window_sec: number;
@@ -261,6 +318,7 @@ export interface AudioAnalysisResult {
 export interface OrganizeResult {
   daw: string;
   output_path: string;
+  backup_path?: string;
   note: string;
   groups: Record<string, string[]>;
   markers?: SongSection[];
@@ -284,6 +342,7 @@ export interface CreateResult {
   out_dir: string;
   project_name: string;
   audio_copied: boolean;
+  copy_verified?: { files: number; bytes: number } | null;
   audio_dir: string;
   markers?: SongSection[];
   outputs: OrganizeResult[];

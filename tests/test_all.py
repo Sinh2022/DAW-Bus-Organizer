@@ -1488,6 +1488,158 @@ def test_phrase_first_cymbal_roll_and_overhang():
     print("[PASS] test_phrase_first_cymbal_roll_and_overhang")
 
 
+def test_cli_settings_validation():
+    import json
+    import subprocess
+    from engine.cli import _parse_gainstage_cfg, _parse_silence_cfg
+
+    # Valid 0 values & decimal BPM & pad_pre_sec / pad_post_sec
+    scfg = _parse_silence_cfg({
+        "enabled": True,
+        "threshold_db": -65,
+        "min_silence_sec": 5.0,
+        "pad_pre_sec": 0.0,
+        "pad_post_sec": 0.45,
+        "fade_in_ms": 0.0,
+        "fade_out_ms": 0.0,
+        "align_window_sec": 0.0,
+        "grid_snap": "half_bar",
+        "auto_tempo": False,
+        "bpm_override": 92.5,
+    })
+    assert scfg.fade_in_ms == 0.0 and scfg.fade_out_ms == 0.0 and scfg.align_window_sec == 0.0
+    assert scfg.pad_pre_sec == 0.0 and scfg.pad_post_sec == 0.45 and scfg.bpm_override == 92.5
+
+    # Invalid BPM rejected
+    for bad_bpm in (19.9, 300.1, "abc", float("nan")):
+        try:
+            _parse_silence_cfg({"bpm_override": bad_bpm})
+            raise AssertionError(f"Expected ValueError for bpm_override={bad_bpm}")
+        except ValueError:
+            pass
+
+    # GainStage valid 0 window_bars & fade_ms=0
+    gcfg = _parse_gainstage_cfg({"window_bars": 0, "fade_ms": 0.0, "target_peak_db": -8.0, "peak_ceiling_db": -3.0})
+    assert gcfg.window_bars == 0 and gcfg.fade_ms == 0.0
+
+    # target_peak_db > peak_ceiling_db rejected
+    try:
+        _parse_gainstage_cfg({"target_peak_db": -2.0, "peak_ceiling_db": -3.0})
+        raise AssertionError("Expected ValueError when target_peak_db > peak_ceiling_db")
+    except ValueError:
+        pass
+
+    # default-paths exposes engine_version
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.run(
+        [sys.executable, "-m", "engine.cli", "default-paths"],
+        cwd=root_dir,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert parsed["ok"] is True and parsed["data"]["engine_version"]
+
+    print("[PASS] test_cli_settings_validation")
+
+
+def test_silence_padding_and_presets():
+    from engine.dsp.silence import SilenceConfig, detect_active_intervals
+
+    hop = 0.025
+    # 10s buffer with active region [3.0, 5.0]
+    peaks = [0.0] * int(10.0 / hop)
+    for i in range(int(3.0 / hop), int(5.0 / hop)):
+        peaks[i] = 0.5
+
+    cfg_tight = SilenceConfig(threshold_db=-54.0, min_silence_sec=2.0, pad_pre_sec=0.02, pad_post_sec=0.05)
+    segs_tight = detect_active_intervals(peaks, hop, 10.0, cfg_tight, is_sustained=False)
+    assert len(segs_tight) == 1
+    assert abs(segs_tight[0][0] - (3.0 - 0.02)) < 0.03
+    assert abs(segs_tight[0][1] - (5.0 + 0.05)) < 0.03
+
+    cfg_wide = SilenceConfig(threshold_db=-65.0, min_silence_sec=5.0, pad_pre_sec=0.25, pad_post_sec=0.60)
+    segs_wide = detect_active_intervals(peaks, hop, 10.0, cfg_wide, is_sustained=False)
+    assert len(segs_wide) == 1
+    assert abs(segs_wide[0][0] - (3.0 - 0.25)) < 0.03
+    assert abs(segs_wide[0][1] - (5.0 + 0.60)) < 0.03
+
+    print("[PASS] test_silence_padding_and_presets")
+
+
+def test_backup_safety_and_copy_verification():
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rpp = os.path.join(tmp, "SafetyDemo.rpp")
+        with open(rpp, "w", encoding="utf-8") as f:
+            f.write(
+                '<REAPER_PROJECT 0.1 "7.0" 1700000000\n'
+                '  TEMPO 120 4 4\n'
+                '  <TRACK\n    NAME "Kick"\n  >\n'
+                '>\n'
+            )
+
+        # 1. Overwrite=False leaves source unchanged and creates _Organized
+        res_safe = organize_project(rpp, overwrite=False, silence_cfg=SilenceConfig(enabled=False))
+        assert res_safe["output_path"].endswith("_Organized.rpp")
+        assert not os.path.exists(rpp + ".bak")
+
+        # 2. Failed backup creation aborts overwrite
+        with mock.patch("engine.core.dispatcher.shutil.copy2", side_effect=OSError("disk full")):
+            try:
+                organize_project(rpp, overwrite=True, silence_cfg=SilenceConfig(enabled=False))
+                raise AssertionError("Expected RuntimeError when backup fails")
+            except RuntimeError as exc:
+                assert "Aborting overwrite" in str(exc)
+
+        # 3. Successful overwrite creates verified .bak
+        res_ov = organize_project(rpp, overwrite=True, silence_cfg=SilenceConfig(enabled=False))
+        assert res_ov["output_path"] == rpp
+        assert os.path.isfile(rpp + ".bak") and os.path.getsize(rpp + ".bak") > 0
+        assert res_ov.get("backup_path") == rpp + ".bak"
+
+        # 4. Multitrack copy_audio=True verifies file count & bytes without deleting sources
+        stems_dir = os.path.join(tmp, "Stems")
+        out_dir = os.path.join(tmp, "Out")
+        os.makedirs(stems_dir)
+        kick_src = os.path.join(stems_dir, "Kick.wav")
+        _write_test_wav(kick_src, 8000, 2.0, [(0.1, 1.9)])
+        src_sz = os.path.getsize(kick_src)
+        res_mt = create_projects_from_multitrack(
+            [stems_dir],
+            ["reaper"],
+            out_dir=out_dir,
+            project_name="CopyCheck",
+            bpm_override=120.0,
+            silence_cfg=SilenceConfig(enabled=False),
+            create_subfolder=True,
+            copy_audio=True,
+        )
+        assert os.path.isfile(kick_src)
+        assert res_mt["copy_verified"] == {"files": 1, "bytes": src_sz}
+
+    print("[PASS] test_backup_safety_and_copy_verification")
+
+
+def test_custom_bus_keywords():
+    from engine.core.classifier import classify_track
+
+    custom_buses = [
+        {"id": "custom_sub", "name": "SUB BASS", "hex_color": "#FF00AA", "isCustom": True, "enabled": True, "keywords": ["reese", "moog sub"]},
+        {"id": "BRASS BUS", "name": "BRASS BUS", "hex_color": "#F59E0B", "isCustom": False, "enabled": True, "keywords": ["flugelhorn"]},
+    ]
+    with bus_override_scope(None, custom_buses=custom_buses):
+        assert classify_track("Deep Reese Layer") == "SUB BASS"
+        assert classify_track("Solo Flugelhorn") == "BRASS BUS"
+    with bus_override_scope({"Deep Reese Layer": "FX BUS"}, custom_buses=custom_buses):
+        assert classify_track("Deep Reese Layer") == "FX BUS"
+
+    print("[PASS] test_custom_bus_keywords")
+
+
 if __name__ == "__main__":
     test_bpm_detection()
     test_key_detection()
@@ -1508,4 +1660,8 @@ if __name__ == "__main__":
     test_nuendo_markers_and_clip_gain_binary()
     test_multidaw_markers_and_gainstage()
     test_phrase_first_cymbal_roll_and_overhang()
-    print("\nALL 19 TESTS PASSED!")
+    test_cli_settings_validation()
+    test_silence_padding_and_presets()
+    test_backup_safety_and_copy_verification()
+    test_custom_bus_keywords()
+    print("\nALL 23 TESTS PASSED!")

@@ -5,6 +5,13 @@ All notable changes to **Porgan** are documented in this file.
 ## [2.2.0] - 2026-12-18
 
 ### Added
+- **Centralized Settings Center (Schema v7, P0–P2) & 36-Language Localization**:
+  - Replaced the fragmented configuration views with an 11-category Settings center (`General & Workflow`, `Project Safety`, `DAW & Export`, `Track Organization & Buses`, `Tempo & Analysis`, `Silence Cutting`, `Song Structure & Markers`, `Gain-Staging`, `DAW Compatibility`, `Network & Updates`, `Diagnostics & Maintenance`) with live Search & highlight jump, `Reset this category`, and `Reset All Settings` (preserving `Recent Projects`).
+  - Converted `ConfigModal.tsx` (`Ctrl+,`) into a compact Quick Settings shortcut sharing the canonical `useSettingsStore` state (`idle` / `dirty` / `saving` / `saved` / `error` + Retry + atomic `settings.json.tmp` -> `settings.json` persistence with `settings.json.prev` rollback).
+  - Hardened safety & validation: verified `.bak` backup before overwrite (aborting on backup failure) + final confirmation dialog, `check_dir_writable` pre-flight check, verified WAV copy count/bytes (`mtCopyAudio`), strict Python sidecar parameter validation, and safe numeric inputs preserving valid `0` values (`window_bars=0`, `fade_ms=0`, `fade_in_ms=0`, `align_window_sec=0`).
+  - Exposed Gain-Staging advanced parameters (`min_gain_diff_db`, `phrase_hold_diff_db`, `fade_ms`), Silence pre/post padding (`pad_pre_sec`, `pad_post_sec`), and Custom Bus classifier keywords wired end-to-end into `engine/core/classifier.py` and `engine/cli.py`.
+  - Added Import/Export settings with schema validation, `Restore previous settings`, sanitized Diagnostics Bundle export, and GitHub Issue/Log reporting.
+  - Expanded UI localization from 2 to **36 popular world languages** (`en-US` default, including RTL layout support for Arabic, Hebrew, and Persian).
 - **Multi-Stem Song Structure Detector & Native DAW Markers (`engine/dsp/structure.py`)**:
   - Automatically detects musical sections (`INTRO`, `VERSE`, `PRE`, `CHORUS`, `POST`, `BRIDGE`, `FINAL CHORUS`, `OUTRO`) snapped to bar/phrase boundaries using multi-stem Chroma, stem activity, bus role energy curves, Self-Similarity Matrix novelty, and Dynamic Programming segmentation.
   - Writes native markers across all supported DAWs: visible `MMarkerTrackEvent` ("SONG STRUCTURE") in Nuendo/Cubase, Playlist Time Markers in FL Studio, `MARKER` in REAPER, `<Locators>` in Ableton Live, `<Markers>` in DAWproject, `<MARKERTRACK>` in Waveform, and `<Locations>` in Ardour.

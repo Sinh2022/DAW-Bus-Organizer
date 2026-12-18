@@ -23,14 +23,16 @@ flowchart LR
 ### 1. Frontend (`apps/desktop/src/`)
 - **`styles/winui3.css`**: Implements Windows 11 Dark Fluent Design 2 tokens over a translucent Mica backdrop (`rgba(24, 26, 32, 0.78)`), `Segoe UI Variable` typography, `NavigationView` active pills, `ToggleSwitch`, `Expander`, and slim scrollbars.
 - **`components/BusPreviewBoard.tsx`**: Renders the 3-stage workspace (`Import → Bus Preview Board → Export`) with drag-and-drop track reassignment, live search, auto-hiding empty Buses, custom Bus creation (`+ Thêm Bus`), inline Bus renaming/recoloring, and the Song Structure Marker Strip.
-- **`components/ConfigModal.tsx`**: Tabbed settings modal (`Ctrl+,`) for Tempo & Silence Cut presets, Bus & Workflow toggles (including Custom Bus Manager), and Default Output folder preferences.
+- **`settings/` & `i18n/`**: Canonical Settings store (`useSettingsStore.ts`, schema v7 migration, validation, shared `dawCapabilities.ts`) and 36-language localization (`en-US` default, RTL support for `ar-SA`, `he-IL`, `fa-IR`).
+- **`components/settings/`**: 11-category Centralized Settings Center with live search, visible save state machine, `SafeNumberInput`, `AdvancedExpander`, Bus keyword editor, DAW compatibility matrix, and sanitized diagnostics export.
+- **`components/ConfigModal.tsx`**: Compact Quick Settings shortcut (`Ctrl+,`) reading the canonical Settings state with direct jumps to full Settings categories.
 - **`components/GainStageView.tsx` & `GainStagePromptModal.tsx`**: Standalone section-aware Auto Gain-Staging workspace and post-export prompt modal with editable Song Structure Marker timeline and per-segment LUFS/Peak preview table.
 - **`components/LogDrawer.tsx`**: Slide-up diagnostic console hidden by default to keep the workspace clean.
 
 ### 2. Native Shell (`apps/desktop/src-tauri/src/lib.rs`)
 - Enables Windows 11 Dark theme and `Effect::Mica` on startup (`decorations: false`, `transparent: true`).
 - Spawns `porgan-engine.exe` asynchronously with `CREATE_NO_WINDOW` (`0x08000000`), passing UTF-8 JSON via a unique temporary request file and streaming `progress` events to the UI.
-- Persists user preferences and Recent Projects in `%APPDATA%\Porgan\settings.json`.
+- Persists user preferences atomically (`settings.json.tmp` → `settings.json` with `settings.json.prev` rollback) in `%APPDATA%\Porgan\settings.json`, plus `check_dir_writable` and `get_app_diagnostics` commands.
 - Supports Windows Explorer right-click launch via `get_initial_arg` and one-click DAW launching.
 
 ### 3. Python DAW & DSP Engine (`engine/`)

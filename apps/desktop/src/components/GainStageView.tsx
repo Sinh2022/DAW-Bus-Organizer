@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { validateGainStageConfig } from "../settings/settingsValidation";
 import {
   GainStageAnalysis,
   GainStageConfigState,
@@ -14,8 +15,10 @@ import {
   PlayIcon,
   PlusIcon,
   RefreshIcon,
+  SlidersIcon,
   TrashIcon,
 } from "./Icons";
+import { SafeNumberInput } from "./settings/SettingRow";
 
 const SECTION_LABELS = [
   "INTRO",
@@ -60,6 +63,7 @@ interface GainStageViewProps {
   onApplyGainStage: () => void;
   onOpenOutputFolder: (path: string) => void;
   onOpenInDaw: (path: string) => void;
+  onOpenAdvancedSettings?: () => void;
 }
 
 export const GainStageView: React.FC<GainStageViewProps> = ({
@@ -83,10 +87,12 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
   onApplyGainStage,
   onOpenOutputFolder,
   onOpenInDaw,
+  onOpenAdvancedSettings,
 }) => {
   const [newMarkerBar, setNewMarkerBar] = useState("1");
   const [newMarkerLabel, setNewMarkerLabel] = useState("VERSE");
   const isVi = lang === "vi-VN";
+  const gsErrs = useMemo(() => validateGainStageConfig(gainConfig), [gainConfig]);
 
   const supportedRecent = useMemo(
     () =>
@@ -354,32 +360,38 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
       <div className="gs-panel gs-params-bar">
         <div className="gs-param-field">
           <label>0 VU Target (LUFS)</label>
-          <input
-            type="number"
-            step="0.5"
-            className="win-input gs-num-input"
+          <SafeNumberInput
             value={gainConfig.target_lufs}
-            onChange={(e) => onUpdateConfig({ target_lufs: Number(e.target.value) || -18 })}
+            min={-36}
+            max={-6}
+            step={0.5}
+            className="win-input gs-num-input"
+            ariaLabel="0 VU Target LUFS"
+            onCommit={(v) => onUpdateConfig({ target_lufs: v })}
           />
         </div>
         <div className="gs-param-field">
           <label>Transient Peak (dBFS)</label>
-          <input
-            type="number"
-            step="0.5"
-            className="win-input gs-num-input"
+          <SafeNumberInput
             value={gainConfig.target_peak_db}
-            onChange={(e) => onUpdateConfig({ target_peak_db: Number(e.target.value) || -8 })}
+            min={-24}
+            max={0}
+            step={0.5}
+            className="win-input gs-num-input"
+            ariaLabel="Transient Peak dBFS"
+            onCommit={(v) => onUpdateConfig({ target_peak_db: v })}
           />
         </div>
         <div className="gs-param-field">
           <label>Peak Ceiling (dBFS)</label>
-          <input
-            type="number"
-            step="0.5"
-            className="win-input gs-num-input"
+          <SafeNumberInput
             value={gainConfig.peak_ceiling_db}
-            onChange={(e) => onUpdateConfig({ peak_ceiling_db: Number(e.target.value) || -3 })}
+            min={-12}
+            max={0}
+            step={0.5}
+            className="win-input gs-num-input"
+            ariaLabel="Peak Ceiling dBFS"
+            onCommit={(v) => onUpdateConfig({ peak_ceiling_db: v })}
           />
         </div>
         <div className="gs-param-field">
@@ -391,7 +403,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           >
             <option value={8}>{isVi ? "8 Bar (Pattern)" : "8 Bars (Pattern)"}</option>
             <option value={4}>{isVi ? "4 Bar" : "4 Bars"}</option>
-            <option value={0}>{isVi ? "Cả Section" : "Full Section"}</option>
+            <option value={0}>{isVi ? "0 = Cả Section" : "0 = Full Section"}</option>
           </select>
         </div>
         <label
@@ -412,6 +424,17 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
         <button type="button" className="win-btn" disabled={isBusy} onClick={onReanalyze}>
           {isVi ? "Cập nhật xem trước" : "Refresh Preview"}
         </button>
+        {onOpenAdvancedSettings && (
+          <button type="button" className="win-btn subtle" onClick={onOpenAdvancedSettings}>
+            <SlidersIcon size={12} />
+            <span>{isVi ? "Tham số nâng cao →" : "Advanced Settings →"}</span>
+          </button>
+        )}
+        {gsErrs.peak_ceiling_relation && (
+          <div className="st-inline-err" style={{ width: "100%" }}>
+            {gsErrs.peak_ceiling_relation}
+          </div>
+        )}
       </div>
 
       {/* Panel 3: Per-Track Gain-Staging Preview Table */}

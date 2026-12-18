@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import sys
 from typing import Optional
@@ -15,7 +16,7 @@ from engine.dsp.tempo import detect_bpm_detailed, detect_bpm_from_wavs
 from engine.dsp.key_detect import detect_key_from_wavs
 from engine.core.classifier import bus_override_scope, get_active_vocal_bus_name, list_bus_definitions
 from engine.core.dispatcher import UnsupportedDAWError, apply_gain_staging_project, organize_project
-from engine.core.github_reporter import check_github_updates, get_github_auth_status, submit_github_issue
+from engine.core.github_reporter import APP_VERSION, check_github_updates, get_github_auth_status, submit_github_issue
 from engine.core.multitrack import (
     TARGET_DAWS,
     create_projects_from_multitrack,
@@ -33,24 +34,53 @@ def _emit_progress(step: str, pct: int, msg: str):
     _emit({"type": "progress", "step": step, "pct": pct, "msg": msg})
 
 
+def _require_finite_float(val, default: float, lo: float, hi: float, field_name: str) -> float:
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        raise ValueError(f"Invalid numeric value for '{field_name}'.")
+    try:
+        num = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid numeric value for '{field_name}': {val}") from exc
+    if not math.isfinite(num) or num < lo or num > hi:
+        raise ValueError(f"'{field_name}' must be between {lo} and {hi} (got {num}).")
+    return num
+
+
+def _require_int_in(val, default: int, allowed: tuple[int, ...], field_name: str) -> int:
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        raise ValueError(f"Invalid integer value for '{field_name}'.")
+    try:
+        num = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid integer value for '{field_name}': {val}") from exc
+    if num not in allowed:
+        raise ValueError(f"'{field_name}' must be one of {allowed} (got {num}).")
+    return num
+
+
 def _parse_silence_cfg(raw: Optional[dict]) -> SilenceConfig:
     d = raw or {}
-    bpm_ov = d.get("bpm_override")
-    if bpm_ov is not None:
-        try:
-            bpm_ov = float(bpm_ov)
-            if not (20.0 <= bpm_ov <= 300.0):
-                bpm_ov = None
-        except (TypeError, ValueError):
-            bpm_ov = None
+    bpm_raw = d.get("bpm_override")
+    bpm_ov: Optional[float] = None
+    if bpm_raw is not None and str(bpm_raw).strip() != "":
+        bpm_ov = _require_finite_float(bpm_raw, 120.0, 20.0, 300.0, "bpm_override")
+    grid_snap = str(d.get("grid_snap", "bar")).strip().lower()
+    if grid_snap not in ("bar", "half_bar", "beat", "half_beat", "off"):
+        raise ValueError(f"Invalid grid_snap '{grid_snap}'.")
     return SilenceConfig(
         enabled=bool(d.get("enabled", True)),
-        threshold_db=float(d.get("threshold_db", -60.0)),
-        min_silence_sec=max(0.2, float(d.get("min_silence_sec", 4.0))),
-        fade_in_ms=max(0.0, float(d.get("fade_in_ms", 15.0))),
-        fade_out_ms=max(0.0, float(d.get("fade_out_ms", 30.0))),
-        align_window_sec=max(0.0, float(d.get("align_window_sec", 4.0))),
-        grid_snap=str(d.get("grid_snap", "bar")),
+        threshold_db=_require_finite_float(d.get("threshold_db"), -60.0, -96.0, -10.0, "threshold_db"),
+        min_silence_sec=_require_finite_float(d.get("min_silence_sec"), 4.0, 0.2, 60.0, "min_silence_sec"),
+        pad_pre_sec=_require_finite_float(d.get("pad_pre_sec"), 0.05, 0.0, 1.0, "pad_pre_sec"),
+        pad_post_sec=_require_finite_float(d.get("pad_post_sec"), 0.15, 0.0, 2.0, "pad_post_sec"),
+        fade_in_ms=_require_finite_float(d.get("fade_in_ms"), 15.0, 0.0, 2000.0, "fade_in_ms"),
+        fade_out_ms=_require_finite_float(d.get("fade_out_ms"), 30.0, 0.0, 2000.0, "fade_out_ms"),
+        align_window_sec=_require_finite_float(d.get("align_window_sec"), 4.0, 0.0, 30.0, "align_window_sec"),
+        grid_snap=grid_snap,
         auto_tempo=bool(d.get("auto_tempo", True)),
         bpm_override=bpm_ov,
     )
@@ -58,15 +88,22 @@ def _parse_silence_cfg(raw: Optional[dict]) -> SilenceConfig:
 
 def _parse_gainstage_cfg(raw: Optional[dict]) -> GainStageConfig:
     d = raw or {}
+    target_lufs = _require_finite_float(d.get("target_lufs"), -18.0, -36.0, -6.0, "target_lufs")
+    target_peak_db = _require_finite_float(d.get("target_peak_db"), -8.0, -24.0, 0.0, "target_peak_db")
+    peak_ceiling_db = _require_finite_float(d.get("peak_ceiling_db"), -3.0, -12.0, 0.0, "peak_ceiling_db")
+    if target_peak_db > peak_ceiling_db:
+        raise ValueError(
+            f"target_peak_db ({target_peak_db} dBFS) cannot exceed peak_ceiling_db ({peak_ceiling_db} dBFS)."
+        )
     return GainStageConfig(
         enabled=bool(d.get("enabled", True)),
-        target_lufs=float(d.get("target_lufs", -18.0)),
-        target_peak_db=float(d.get("target_peak_db", -8.0)),
-        peak_ceiling_db=float(d.get("peak_ceiling_db", -3.0)),
-        window_bars=int(d.get("window_bars", 8)),
-        min_gain_diff_db=float(d.get("min_gain_diff_db", 1.5)),
-        phrase_hold_diff_db=float(d.get("phrase_hold_diff_db", 4.0)),
-        fade_ms=max(0.0, float(d.get("fade_ms", 10.0))),
+        target_lufs=target_lufs,
+        target_peak_db=target_peak_db,
+        peak_ceiling_db=peak_ceiling_db,
+        window_bars=_require_int_in(d.get("window_bars"), 8, (0, 4, 8), "window_bars"),
+        min_gain_diff_db=_require_finite_float(d.get("min_gain_diff_db"), 1.5, 0.0, 12.0, "min_gain_diff_db"),
+        phrase_hold_diff_db=_require_finite_float(d.get("phrase_hold_diff_db"), 4.0, 0.0, 18.0, "phrase_hold_diff_db"),
+        fade_ms=_require_finite_float(d.get("fade_ms"), 10.0, 0.0, 200.0, "fade_ms"),
         phrase_safe=bool(d.get("phrase_safe", True)),
     )
 
@@ -114,6 +151,7 @@ def main():
                         "default_projects_dir": get_default_projects_dir(),
                         "buses": list_bus_definitions(),
                         "target_daws": TARGET_DAWS,
+                        "engine_version": APP_VERSION,
                     },
                 }
             )

@@ -764,12 +764,16 @@ def create_projects_from_multitrack(
     os.makedirs(final_out_dir, exist_ok=True)
 
     audio_dst_dir: Optional[str] = None
+    copy_verified: Optional[dict] = None
     if copy_audio:
         audio_dst_dir = os.path.join(final_out_dir, "Audio")
         os.makedirs(audio_dst_dir, exist_ok=True)
         used_dst_names: set[str] = set()
+        copied_count = 0
+        copied_bytes = 0
         for info in wav_infos:
             src = os.path.abspath(info["path"])
+            src_bytes = os.path.getsize(src)
             dst_name = info["filename"]
             if dst_name.lower() in used_dst_names:
                 dst_name = f"{sanitize_project_name(info['stem'])}.wav"
@@ -777,8 +781,13 @@ def create_projects_from_multitrack(
             dst = os.path.abspath(os.path.join(audio_dst_dir, dst_name))
             if os.path.normcase(src) != os.path.normcase(dst):
                 shutil.copy2(src, dst)
+            if not os.path.isfile(dst) or os.path.getsize(dst) != src_bytes:
+                raise RuntimeError(f"Audio copy verification failed for '{dst_name}'.")
+            copied_count += 1
+            copied_bytes += src_bytes
             info["path"] = dst
             info["filename"] = dst_name
+        copy_verified = {"files": copied_count, "bytes": copied_bytes}
 
     wav_paths = [w["path"] for w in wav_infos]
     if bpm_override is not None and 20.0 <= bpm_override <= 300.0:
@@ -868,6 +877,7 @@ def create_projects_from_multitrack(
         "out_dir": final_out_dir,
         "project_name": final_proj_name,
         "audio_copied": copy_audio,
+        "copy_verified": copy_verified,
         "audio_dir": audio_dst_dir if audio_dst_dir else os.path.dirname(wav_infos[0]["path"]),
         "markers": markers_list,
         "outputs": outputs,

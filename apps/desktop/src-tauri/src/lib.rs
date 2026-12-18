@@ -437,6 +437,53 @@ fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("settings.json"))
 }
 
+fn previous_settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Không lấy được AppData dir: {e}"))?;
+    Ok(dir.join("settings.json.prev"))
+}
+
+fn atomic_write_json(path: &PathBuf, value: &Value, save_prev: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Lỗi tạo thư mục settings: {e}"))?;
+    }
+    let txt = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("Lỗi serialize settings: {e}"))?;
+
+    if save_prev && path.is_file() {
+        if let Ok(existing_raw) = std::fs::read_to_string(path) {
+            if serde_json::from_str::<Value>(&existing_raw).is_ok() {
+                let prev_path = path.with_file_name("settings.json.prev");
+                let _ = std::fs::write(&prev_path, existing_raw.as_bytes());
+            }
+        }
+    }
+
+    let tmp_path = path.with_file_name(format!("settings_{}.json.tmp", Uuid::new_v4()));
+    {
+        let mut f = std::fs::File::create(&tmp_path)
+            .map_err(|e| format!("Lỗi tạo file tạm settings: {e}"))?;
+        f.write_all(txt.as_bytes())
+            .map_err(|e| format!("Lỗi ghi file tạm settings: {e}"))?;
+        f.sync_all()
+            .map_err(|e| format!("Lỗi flush settings: {e}"))?;
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+            std::fs::rename(&tmp_path, path)
+                .map_err(|e2| format!("Lỗi thay thế settings.json: {e2} ({err})"))?;
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Lỗi lưu settings.json: {err}"));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn load_settings(app: AppHandle) -> Result<Value, String> {
     let path = settings_file_path(&app)?;
@@ -453,16 +500,128 @@ async fn load_settings(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 async fn save_settings(app: AppHandle, settings: Value) -> Result<(), String> {
     let path = settings_file_path(&app)?;
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Lỗi tạo thư mục settings: {e}"))?;
+    tokio::task::spawn_blocking(move || atomic_write_json(&path, &settings, true))
+        .await
+        .map_err(|e| format!("Lỗi tác vụ lưu settings: {e}"))?
+}
+
+#[tauri::command]
+async fn has_previous_settings(app: AppHandle) -> Result<bool, String> {
+    let prev = previous_settings_file_path(&app)?;
+    if !prev.is_file() {
+        return Ok(false);
     }
-    let txt = serde_json::to_string_pretty(&settings)
-        .map_err(|e| format!("Lỗi serialize settings: {e}"))?;
+    match tokio::fs::read_to_string(&prev).await {
+        Ok(raw) => Ok(serde_json::from_str::<Value>(&raw)
+            .map(|v| v.is_object())
+            .unwrap_or(false)),
+        Err(_) => Ok(false),
+    }
+}
+
+#[tauri::command]
+async fn restore_previous_settings(app: AppHandle) -> Result<Value, String> {
+    let prev = previous_settings_file_path(&app)?;
+    if !prev.is_file() {
+        return Err("No previous settings backup found.".to_string());
+    }
+    let raw = tokio::fs::read_to_string(&prev)
+        .await
+        .map_err(|e| format!("Cannot read previous settings: {e}"))?;
+    let val: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Previous settings backup is corrupted JSON: {e}"))?;
+    if !val.is_object() {
+        return Err("Previous settings backup is not a JSON object.".to_string());
+    }
+    let path = settings_file_path(&app)?;
+    let val_clone = val.clone();
+    tokio::task::spawn_blocking(move || atomic_write_json(&path, &val_clone, false))
+        .await
+        .map_err(|e| format!("Restore task error: {e}"))??;
+    Ok(val)
+}
+
+#[tauri::command]
+fn check_dir_writable(path: String) -> Result<Value, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(json!({
+            "exists": false,
+            "writable": false,
+            "resolved": "",
+            "warning": "No folder path configured."
+        }));
+    }
+    let target = PathBuf::from(trimmed);
+    let exists = target.is_dir();
+    let mut probe_dir = if exists {
+        target.clone()
+    } else {
+        let mut anc = target.as_path();
+        while let Some(p) = anc.parent() {
+            if p.is_dir() {
+                anc = p;
+                break;
+            }
+            anc = p;
+        }
+        anc.to_path_buf()
+    };
+    if !probe_dir.is_dir() {
+        return Ok(json!({
+            "exists": false,
+            "writable": false,
+            "resolved": target.display().to_string(),
+            "warning": "Drive or parent folder is unavailable or offline."
+        }));
+    }
+    let probe = probe_dir.join(format!(".porgan_probe_{}", Uuid::new_v4()));
+    let writable = match std::fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    };
+    if !writable {
+        probe_dir = target.clone();
+    }
+    Ok(json!({
+        "exists": exists,
+        "writable": writable,
+        "resolved": target.display().to_string(),
+        "warning": if !writable {
+            Some(format!("Folder is not writable: {}", probe_dir.display()))
+        } else {
+            None::<String>
+        }
+    }))
+}
+
+#[tauri::command]
+fn get_app_diagnostics(app: AppHandle) -> Result<Value, String> {
+    let settings_path = settings_file_path(&app).ok().map(|p| p.display().to_string()).unwrap_or_default();
+    let prev_exists = previous_settings_file_path(&app).map(|p| p.is_file()).unwrap_or(false);
+    let logs_dir = logs_dir_path(&app).ok().map(|p| p.display().to_string()).unwrap_or_default();
+    let engine_res = resolve_engine_path();
+    Ok(json!({
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "settings_path": settings_path,
+        "logs_dir": logs_dir,
+        "engine_available": engine_res.is_ok(),
+        "engine_path": engine_res.ok().map(|p| p.display().to_string()),
+        "has_previous_settings": prev_exists
+    }))
+}
+
+#[tauri::command]
+async fn export_diagnostics_bundle(path: String, bundle: Value) -> Result<(), String> {
+    let txt = serde_json::to_string_pretty(&bundle)
+        .map_err(|e| format!("Serialize error: {e}"))?;
     tokio::fs::write(&path, txt.as_bytes())
         .await
-        .map_err(|e| format!("Lỗi lưu settings: {e}"))?;
+        .map_err(|e| format!("Write error: {e}"))?;
     Ok(())
 }
 
@@ -524,9 +683,7 @@ fn persist_window_bounds(app: &AppHandle) {
         if let Some(parent) = settings_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(txt) = serde_json::to_string_pretty(&val) {
-            let _ = std::fs::write(&settings_path, txt.as_bytes());
-        }
+        let _ = atomic_write_json(&settings_path, &val, false);
     }
 }
 
@@ -691,6 +848,11 @@ pub fn run() {
             import_settings_file,
             load_settings,
             save_settings,
+            has_previous_settings,
+            restore_previous_settings,
+            check_dir_writable,
+            get_app_diagnostics,
+            export_diagnostics_bundle,
             reveal_in_explorer,
             open_path_default
         ])
