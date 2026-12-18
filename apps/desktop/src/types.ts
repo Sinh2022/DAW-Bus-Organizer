@@ -1,0 +1,234 @@
+export type AppView = "existing" | "multitrack" | "gainstage" | "recent" | "settings";
+
+export interface SongSection {
+  label: string;
+  start_bar: number;
+  end_bar: number;
+  start_sec: number;
+  end_sec: number;
+  color_hex: string;
+  energy?: number;
+  stem_density?: number;
+}
+
+export interface GainStageConfigState {
+  target_lufs: number;
+  target_peak_db: number;
+  peak_ceiling_db: number;
+  window_bars: number;
+  min_gain_diff_db: number;
+  phrase_hold_diff_db: number;
+  fade_ms: number;
+  phrase_safe: boolean;
+}
+
+export interface GainSegmentPlan {
+  label: string;
+  start_bar: number;
+  end_bar: number;
+  start_sec: number;
+  end_sec: number;
+  offset_sec: number;
+  gain_db: number;
+  lufs: number;
+  peak_db: number;
+  fade_in_s: number;
+  fade_out_s: number;
+}
+
+export interface GainStageTrackPlan {
+  track_id: string;
+  track_name: string;
+  bus: string;
+  wav_path: string;
+  sr: number;
+  duration_sec: number;
+  mode: "lufs" | "peak";
+  mode_reason: string;
+  measured_lufs: number;
+  measured_peak_db: number;
+  crest_factor_db: number;
+  is_silent: boolean;
+  split_count: number;
+  avg_gain_db: number;
+  segments: GainSegmentPlan[];
+}
+
+export interface GainStageAnalysis {
+  daw: string;
+  ext: string;
+  path: string;
+  project_name: string;
+  bpm: number;
+  time_sig: string;
+  duration_sec: number;
+  native_clip_gain_supported: boolean;
+  sections: SongSection[];
+  tracks: GainStageTrackPlan[];
+}
+
+export interface GainStageRunResult {
+  daw: string;
+  output_path: string;
+  tracks_processed: number;
+  total_clips: number;
+  markers_written: number;
+  native_clip_gain_supported: boolean;
+  note: string;
+  analysis?: GainStageAnalysis;
+}
+
+export interface BusDef {
+  id?: string;
+  name: string;
+  hex_color: string;
+  is_custom?: boolean;
+  enabled?: boolean;
+}
+
+export interface CustomBusConfig {
+  id: string;
+  name: string;
+  hex_color: string;
+  isCustom?: boolean;
+  enabled?: boolean;
+}
+
+export interface TrackItem {
+  id: string;
+  name: string;
+  auto_bus: string | null;
+  bus: string | null;
+  hex_color: string;
+  wav_path?: string | null;
+  filename?: string;
+  duration_sec?: number;
+  sr?: number;
+}
+
+export interface InspectedProject {
+  daw: string;
+  ext: string;
+  path: string;
+  project_name: string;
+  bpm: number | null;
+  bpm_is_default: boolean;
+  time_sig: string;
+  wav_paths: string[];
+  tracks: TrackItem[];
+  buses: BusDef[];
+}
+
+export interface InspectedMultitrack {
+  wav_count: number;
+  source_dir: string;
+  fallback_out_dir: string;
+  default_out_dir: string;
+  default_project_name: string;
+  wav_paths: string[];
+  tracks: TrackItem[];
+  buses: BusDef[];
+  target_daws: Record<string, [string, string]>;
+}
+
+export interface SilenceConfigState {
+  enabled: boolean;
+  preset: "natural" | "standard" | "tight" | "custom";
+  threshold_db: number;
+  min_silence_sec: number;
+  fade_in_ms: number;
+  fade_out_ms: number;
+  align_window_sec: number;
+  grid_snap: "bar" | "half_bar" | "beat" | "half_beat" | "off";
+  auto_tempo: boolean;
+  bpm_override: string;
+}
+
+export interface RecentItem {
+  kind: "existing" | "multitrack";
+  title: string;
+  subtitle: string;
+  path: string;
+  output_path: string;
+  bpm: number | null;
+  timestamp: string;
+}
+
+export interface AppSettings {
+  schemaVersion?: number;
+  quickRunOnDrop: boolean;
+  colorChildren: boolean;
+  groupVocals: boolean;
+  overwriteExisting: boolean;
+  detectMarkers: boolean;
+  mtOutDir: string;
+  mtCreateSubfolder: boolean;
+  mtCopyAudio: boolean;
+  mtTargetDaws: string[];
+  busConfigs?: CustomBusConfig[];
+  silence: SilenceConfigState;
+  gainstage: GainStageConfigState;
+  recent: RecentItem[];
+}
+
+export interface EngineProgress {
+  type: "progress";
+  step: string;
+  pct: number;
+  msg: string;
+}
+
+export interface LogEntry {
+  id: string;
+  time: string;
+  level: "info" | "success" | "warn" | "error" | "bus";
+  text: string;
+  color?: string;
+}
+
+export interface AudioAnalysisResult {
+  bpm: number;
+  score: number;
+  confidence: number;
+  alt_bpm: number;
+  key: string | null;
+  key_short: string | null;
+  camelot: string | null;
+  key_confidence: number;
+  a4_hz: number | null;
+  alt_key: string | null;
+  alt_short: string | null;
+  alt_camelot: string | null;
+  sections?: SongSection[] | null;
+}
+
+export interface OrganizeResult {
+  daw: string;
+  output_path: string;
+  note: string;
+  groups: Record<string, string[]>;
+  markers?: SongSection[];
+  silence_stats?: {
+    bpm?: number;
+    bpm_old?: number;
+    tempo_updated?: boolean;
+    tracks_split?: number;
+    total_segments?: number;
+    silence_removed_sec?: number;
+    grid_snap?: string;
+    grid_sec?: number;
+    time_sig?: string;
+  };
+}
+
+export interface CreateResult {
+  bpm: number;
+  bpm_source: string;
+  wav_count: number;
+  out_dir: string;
+  project_name: string;
+  audio_copied: boolean;
+  audio_dir: string;
+  markers?: SongSection[];
+  outputs: OrganizeResult[];
+}

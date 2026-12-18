@@ -1,0 +1,1830 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  BUILTIN_BUS_DEFAULTS,
+  getFallbackBusName,
+  mergeBusConfigs,
+} from "./busCatalog";
+import { BusPreviewBoard } from "./components/BusPreviewBoard";
+import { ConfigModal } from "./components/ConfigModal";
+import { GainStagePromptModal } from "./components/GainStagePromptModal";
+import { GainStageView } from "./components/GainStageView";
+import { ClearIcon, ExternalIcon, FolderIcon, LayersIcon, MusicNoteIcon, PlayIcon, SlidersIcon, TerminalIcon } from "./components/Icons";
+import { LogDrawer } from "./components/LogDrawer";
+import { Sidebar } from "./components/Sidebar";
+import { TitleBar } from "./components/TitleBar";
+import {
+  AppSettings,
+  AppView,
+  AudioAnalysisResult,
+  CreateResult,
+  CustomBusConfig,
+  EngineProgress,
+  GainStageAnalysis,
+  GainStageConfigState,
+  GainStageRunResult,
+  InspectedMultitrack,
+  InspectedProject,
+  LogEntry,
+  OrganizeResult,
+  SilenceConfigState,
+  SongSection,
+  TrackItem,
+} from "./types";
+
+const DEFAULT_GAINSTAGE: GainStageConfigState = {
+  target_lufs: -18,
+  target_peak_db: -8,
+  peak_ceiling_db: -3,
+  window_bars: 8,
+  min_gain_diff_db: 1.5,
+  phrase_hold_diff_db: 4.0,
+  fade_ms: 10,
+  phrase_safe: true,
+};
+
+const DEFAULT_SETTINGS: AppSettings = {
+  schemaVersion: 5,
+  quickRunOnDrop: false,
+  colorChildren: true,
+  groupVocals: true,
+  overwriteExisting: false,
+  detectMarkers: true,
+  mtOutDir: "",
+  mtCreateSubfolder: true,
+  mtCopyAudio: false,
+  mtTargetDaws: ["nuendo", "flstudio"],
+  busConfigs: BUILTIN_BUS_DEFAULTS,
+  silence: {
+    enabled: true,
+    preset: "standard",
+    threshold_db: -60,
+    min_silence_sec: 4.0,
+    fade_in_ms: 15,
+    fade_out_ms: 30,
+    align_window_sec: 4.0,
+    grid_snap: "bar",
+    auto_tempo: true,
+    bpm_override: "",
+  },
+  gainstage: DEFAULT_GAINSTAGE,
+  recent: [],
+};
+
+const DAW_FILTERS = [
+  {
+    name: "Supported DAW Projects",
+    extensions: ["npr", "cpr", "dawproject", "als", "rpp", "flp", "tracktionedit", "ardour", "song", "ptx", "txt"],
+  },
+];
+
+const trackKeyOf = (t: TrackItem) => t.wav_path || t.id;
+
+interface SceneEntry {
+  view: AppView;
+  loaded: boolean;
+}
+
+interface LastRunSummary {
+  title: string;
+  subtitle: string;
+  files: { daw: string; path: string }[];
+}
+
+function nowTimeStr(): string {
+  const d = new Date();
+  return d.toTimeString().slice(0, 8);
+}
+
+export const App: React.FC = () => {
+  const [activeView, setActiveView] = useState<AppView>("existing");
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [defaultOutDir, setDefaultOutDir] = useState<string>("");
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+
+  const [inspectedProject, setInspectedProject] = useState<InspectedProject | null>(null);
+  const [inspectedMt, setInspectedMt] = useState<InspectedMultitrack | null>(null);
+  const [mtInputs, setMtInputs] = useState<string[]>([]);
+  const [mtProjectName, setMtProjectName] = useState("");
+  const [mtDetectedBpm, setMtDetectedBpm] = useState<number | null>(null);
+  const [bpmConfidence, setBpmConfidence] = useState<number | null>(null);
+  const [audioKey, setAudioKey] = useState<{
+    key: string;
+    short: string;
+    camelot: string;
+    confidence: number;
+    a4_hz: number | null;
+    alt_key: string | null;
+    alt_camelot: string | null;
+  } | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+
+  const [busOverrides, setBusOverrides] = useState<Record<string, string | null>>({});
+  const [excludedTrackKeys, setExcludedTrackKeys] = useState<Set<string>>(new Set());
+  const [sceneHistory, setSceneHistory] = useState<SceneEntry[]>([]);
+  const [isBusy, setIsBusy] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [statusKind, setStatusKind] = useState<"ready" | "busy" | "error">("ready");
+  const [statusText, setStatusText] = useState("Sẵn sàng • Kéo thả file Project hoặc thư mục Multitrack WAV");
+  const [lastOutputPath, setLastOutputPath] = useState<string | null>(null);
+  const [lastRunSummary, setLastRunSummary] = useState<LastRunSummary | null>(null);
+
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [logOpen, setLogOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [ptslGuidance, setPtslGuidance] = useState<string>("");
+  const [copiedPtsl, setCopiedPtsl] = useState(false);
+  const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
+  const [configOpen, setConfigOpen] = useState(false);
+
+  const [detectedSections, setDetectedSections] = useState<SongSection[]>([]);
+  const [gsAnalysis, setGsAnalysis] = useState<GainStageAnalysis | null>(null);
+  const [gsModeOverrides, setGsModeOverrides] = useState<Record<string, "lufs" | "peak">>({});
+  const [gsUpdateMarkers, setGsUpdateMarkers] = useState(true);
+  const [gsOverwrite, setGsOverwrite] = useState(false);
+  const [gsLastResult, setGsLastResult] = useState<GainStageRunResult | null>(null);
+  const [gsPrompt, setGsPrompt] = useState<{
+    open: boolean;
+    projectName: string;
+    dawLabel: string;
+    bpm: number | null;
+    markerCount: number;
+    outputPath: string;
+  } | null>(null);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const isBusyRef = useRef(isBusy);
+  isBusyRef.current = isBusy;
+  const sceneStateRef = useRef({ activeView, inspectedProject, inspectedMt });
+  sceneStateRef.current = { activeView, inspectedProject, inspectedMt };
+
+  const pushCurrentSceneToHistory = useCallback(() => {
+    const cur = sceneStateRef.current;
+    const loaded =
+      (cur.activeView === "existing" && cur.inspectedProject !== null) ||
+      (cur.activeView === "multitrack" && cur.inspectedMt !== null);
+    setSceneHistory((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.view === cur.activeView && last.loaded === loaded) {
+        return prev;
+      }
+      return [...prev.slice(-24), { view: cur.activeView, loaded }];
+    });
+  }, []);
+
+  const navigateToView = useCallback(
+    (nextView: AppView) => {
+      if (nextView === sceneStateRef.current.activeView) return;
+      pushCurrentSceneToHistory();
+      setActiveView(nextView);
+    },
+    [pushCurrentSceneToHistory]
+  );
+
+  const pushLog = useCallback((text: string, level: LogEntry["level"] = "info", color?: string) => {
+    setLogs((prev) => [
+      ...prev.slice(-250),
+      { id: `${Date.now()}_${Math.random()}`, time: nowTimeStr(), level, text, color },
+    ]);
+  }, []);
+
+  const persistSettings = useCallback((next: AppSettings) => {
+    setSettings(next);
+    invoke("save_settings", { settings: next }).catch(() => {});
+  }, []);
+
+  const updateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const cur = settingsRef.current;
+      let nextBusConfigs = patch.busConfigs ?? cur.busConfigs;
+      if (patch.groupVocals !== undefined && nextBusConfigs) {
+        nextBusConfigs = nextBusConfigs.map((b) =>
+          b.id === "VOCAL BUS" ? { ...b, enabled: patch.groupVocals } : b
+        );
+      }
+      persistSettings({ ...cur, ...patch, busConfigs: nextBusConfigs });
+    },
+    [persistSettings]
+  );
+
+  const activeBusConfigs = settings.busConfigs ?? BUILTIN_BUS_DEFAULTS;
+
+  const handleAddCustomBus = useCallback(
+    (rawName: string, hexColor: string): CustomBusConfig | null => {
+      const cleanName = rawName.trim();
+      if (!cleanName) return null;
+      const curList = settingsRef.current.busConfigs ?? BUILTIN_BUS_DEFAULTS;
+      const existing = curList.find((b) => b.name.toLowerCase() === cleanName.toLowerCase());
+      if (existing) return null;
+      const created: CustomBusConfig = {
+        id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        hex_color: hexColor || "#60CDFF",
+        isCustom: true,
+        enabled: true,
+      };
+      const fxIdx = curList.findIndex((b) => b.id === "FX BUS");
+      const nextList =
+        fxIdx >= 0
+          ? [...curList.slice(0, fxIdx), created, ...curList.slice(fxIdx)]
+          : [...curList, created];
+      persistSettings({ ...settingsRef.current, busConfigs: nextList });
+      return created;
+    },
+    [persistSettings]
+  );
+
+  const handleUpdateBusConfig = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled">>
+    ): boolean => {
+      const curList = settingsRef.current.busConfigs ?? BUILTIN_BUS_DEFAULTS;
+      const target = curList.find((b) => b.id === id);
+      if (!target) return false;
+
+      const oldName = target.name;
+      const nextName = patch.name !== undefined ? patch.name.trim() : oldName;
+      if (!nextName) return false;
+      if (
+        nextName.toLowerCase() !== oldName.toLowerCase() &&
+        curList.some((b) => b.id !== id && b.name.toLowerCase() === nextName.toLowerCase())
+      ) {
+        return false;
+      }
+
+      const nextEnabled =
+        id === "FX BUS" ? true : patch.enabled !== undefined ? patch.enabled : target.enabled !== false;
+
+      const nextList = curList.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              name: nextName,
+              hex_color: patch.hex_color || b.hex_color,
+              enabled: nextEnabled,
+            }
+          : b
+      );
+
+      let nextGroupVocals = settingsRef.current.groupVocals;
+      if (id === "VOCAL BUS" && patch.enabled !== undefined) {
+        nextGroupVocals = patch.enabled;
+      }
+
+      if (nextName !== oldName) {
+        setBusOverrides((prev) => {
+          let changed = false;
+          const out: Record<string, string | null> = {};
+          for (const [k, v] of Object.entries(prev)) {
+            if (v === oldName) {
+              out[k] = nextName;
+              changed = true;
+            } else {
+              out[k] = v;
+            }
+          }
+          return changed ? out : prev;
+        });
+        setInspectedProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                tracks: prev.tracks.map((t) => ({
+                  ...t,
+                  auto_bus: t.auto_bus === oldName ? nextName : t.auto_bus,
+                  bus: t.bus === oldName ? nextName : t.bus,
+                })),
+              }
+            : prev
+        );
+        setInspectedMt((prev) =>
+          prev
+            ? {
+                ...prev,
+                tracks: prev.tracks.map((t) => ({
+                  ...t,
+                  auto_bus: t.auto_bus === oldName ? nextName : t.auto_bus,
+                  bus: t.bus === oldName ? nextName : t.bus,
+                })),
+              }
+            : prev
+        );
+      }
+
+      if (!nextEnabled && id !== "VOCAL BUS") {
+        const fbName = getFallbackBusName(nextList);
+        setBusOverrides((prev) => {
+          let changed = false;
+          const out: Record<string, string | null> = {};
+          for (const [k, v] of Object.entries(prev)) {
+            if (v === nextName) {
+              out[k] = fbName;
+              changed = true;
+            } else {
+              out[k] = v;
+            }
+          }
+          return changed ? out : prev;
+        });
+        setInspectedProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                tracks: prev.tracks.map((t) =>
+                  t.bus === nextName ? { ...t, bus: fbName, auto_bus: fbName } : t
+                ),
+              }
+            : prev
+        );
+        setInspectedMt((prev) =>
+          prev
+            ? {
+                ...prev,
+                tracks: prev.tracks.map((t) =>
+                  t.bus === nextName ? { ...t, bus: fbName, auto_bus: fbName } : t
+                ),
+              }
+            : prev
+        );
+      }
+
+      persistSettings({
+        ...settingsRef.current,
+        groupVocals: nextGroupVocals,
+        busConfigs: nextList,
+      });
+      return true;
+    },
+    [persistSettings]
+  );
+
+  const handleDeleteCustomBus = useCallback(
+    (id: string) => {
+      const curList = settingsRef.current.busConfigs ?? BUILTIN_BUS_DEFAULTS;
+      const target = curList.find((b) => b.id === id && b.isCustom);
+      if (!target) return;
+      const nextList = curList.filter((b) => b.id !== id);
+      const fbName = getFallbackBusName(nextList);
+      setBusOverrides((prev) => {
+        const out: Record<string, string | null> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (v !== target.name) {
+            out[k] = v;
+          }
+        }
+        return out;
+      });
+      setInspectedProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.bus === target.name ? { ...t, bus: t.auto_bus ?? fbName } : t
+              ),
+            }
+          : prev
+      );
+      setInspectedMt((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.bus === target.name ? { ...t, bus: t.auto_bus ?? fbName } : t
+              ),
+            }
+          : prev
+      );
+      persistSettings({ ...settingsRef.current, busConfigs: nextList });
+    },
+    [persistSettings]
+  );
+
+  const handleResetBusConfigs = useCallback(() => {
+    const resetList = mergeBusConfigs([], settingsRef.current.groupVocals);
+    persistSettings({ ...settingsRef.current, busConfigs: resetList });
+  }, [persistSettings]);
+
+  const updateSilence = useCallback(
+    (patch: Partial<SilenceConfigState>) => {
+      persistSettings({
+        ...settingsRef.current,
+        silence: { ...settingsRef.current.silence, ...patch },
+      });
+    },
+    [persistSettings]
+  );
+
+  const addRecent = useCallback(
+    (item: AppSettings["recent"][number]) => {
+      const filtered = settingsRef.current.recent.filter((r) => r.output_path !== item.output_path);
+      persistSettings({ ...settingsRef.current, recent: [item, ...filtered].slice(0, 12) });
+    },
+    [persistSettings]
+  );
+
+  const buildSilencePayload = useCallback(() => {
+    const s = settingsRef.current.silence;
+    const parsedBpm = parseFloat(s.bpm_override);
+    return {
+      enabled: s.enabled,
+      threshold_db: s.threshold_db,
+      min_silence_sec: s.min_silence_sec,
+      fade_in_ms: s.fade_in_ms,
+      fade_out_ms: s.fade_out_ms,
+      align_window_sec: s.align_window_sec,
+      grid_snap: s.grid_snap,
+      auto_tempo: s.auto_tempo,
+      bpm_override: !Number.isNaN(parsedBpm) && parsedBpm >= 20 && parsedBpm <= 300 ? parsedBpm : null,
+    };
+  }, []);
+
+  const executeOrganize = useCallback(
+    async (projectPath: string, overridesSnap: Record<string, string | null>) => {
+      setIsBusy(true);
+      setProgressPct(10);
+      setStatusKind("busy");
+      setStatusText(`Đang sắp xếp: ${projectPath}`);
+      pushLog(`Bắt đầu xử lý Project: ${projectPath}`, "info");
+      try {
+        const res = await invoke<OrganizeResult>("run_organize", {
+          payload: {
+            path: projectPath,
+            color_children: settingsRef.current.colorChildren,
+            group_vocals: settingsRef.current.groupVocals,
+            overwrite: settingsRef.current.overwriteExisting,
+            bus_overrides: overridesSnap,
+            custom_buses: settingsRef.current.busConfigs,
+            silence_cfg: buildSilencePayload(),
+            detect_markers: settingsRef.current.detectMarkers,
+            markers_override: settingsRef.current.detectMarkers && detectedSections.length > 0 ? detectedSections : undefined,
+          },
+        });
+        setLastOutputPath(res.output_path);
+        setStatusKind("ready");
+        setProgressPct(100);
+        const tempoMsg = res.silence_stats?.tempo_updated
+          ? ` • Tempo ${res.silence_stats.bpm_old} -> ${res.silence_stats.bpm} BPM`
+          : res.silence_stats?.bpm
+          ? ` • ${res.silence_stats.bpm} BPM`
+          : "";
+        setStatusText(`Hoàn tất (${res.daw})${tempoMsg} -> ${res.output_path}`);
+        setLastRunSummary({
+          title: `Xuất thành công (${res.daw})${tempoMsg}`,
+          subtitle: res.output_path,
+          files: [{ daw: res.daw, path: res.output_path }],
+        });
+        pushLog(`[THÀNH CÔNG] ${res.daw} -> ${res.output_path}`, "success");
+        if (res.markers && res.markers.length > 0) {
+          pushLog(`Đã tạo ${res.markers.length} Marker cấu trúc bài nhạc`, "info");
+        }
+        if (res.silence_stats && (res.silence_stats.tracks_split || 0) > 0) {
+          pushLog(
+            `Cắt im lặng: ${res.silence_stats.tracks_split} track -> ${res.silence_stats.total_segments} đoạn (loại bỏ ${res.silence_stats.silence_removed_sec}s, Fade In/Out)`,
+            "info"
+          );
+        }
+        addRecent({
+          kind: "existing",
+          title: projectPath.split(/[\\/]/).pop() || projectPath,
+          subtitle: res.daw,
+          path: projectPath,
+          output_path: res.output_path,
+          bpm: res.silence_stats?.bpm ?? null,
+          timestamp: nowTimeStr(),
+        });
+        if (!settingsRef.current.quickRunOnDrop && /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(res.output_path)) {
+          setGsPrompt({
+            open: true,
+            projectName: projectPath.split(/[\\/]/).pop() || projectPath,
+            dawLabel: res.daw,
+            bpm: res.silence_stats?.bpm ?? null,
+            markerCount: res.markers?.length ?? 0,
+            outputPath: res.output_path,
+          });
+        }
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Lỗi: ${msg}`);
+        pushLog(`[LỖI] ${msg}`, "error");
+        setLogOpen(true);
+      } finally {
+        setIsBusy(false);
+        setTimeout(() => setProgressPct(0), 1200);
+      }
+    },
+    [addRecent, buildSilencePayload, pushLog]
+  );
+
+  const executeCreateMultitrack = useCallback(
+    async (
+      inputsSnap: string[],
+      projNameSnap: string,
+      overridesSnap: Record<string, string | null>
+    ) => {
+      const targets = settingsRef.current.mtTargetDaws;
+      if (!targets.length) {
+        setStatusKind("error");
+        setStatusText("Hãy chọn ít nhất 1 DAW đích trước khi xuất.");
+        return;
+      }
+      setIsBusy(true);
+      setProgressPct(10);
+      setStatusKind("busy");
+      setStatusText(`Đang tạo ${targets.length} Project DAW từ Multitrack...`);
+      pushLog(`Tạo Project mới '${projNameSnap}' cho: ${targets.join(", ")}`, "info");
+      try {
+        const res = await invoke<CreateResult>("run_create_multitrack", {
+          payload: {
+            inputs: inputsSnap,
+            target_daws: targets,
+            out_dir: settingsRef.current.mtOutDir || defaultOutDir,
+            project_name: projNameSnap || undefined,
+            create_subfolder: settingsRef.current.mtCreateSubfolder,
+            copy_audio: settingsRef.current.mtCopyAudio,
+            color_children: settingsRef.current.colorChildren,
+            group_vocals: settingsRef.current.groupVocals,
+            bus_overrides: overridesSnap,
+            custom_buses: settingsRef.current.busConfigs,
+            silence_cfg: buildSilencePayload(),
+            detect_markers: settingsRef.current.detectMarkers,
+            markers_override: settingsRef.current.detectMarkers && detectedSections.length > 0 ? detectedSections : undefined,
+          },
+        });
+        if (res.outputs.length > 0) {
+          setLastOutputPath(res.outputs[res.outputs.length - 1].output_path);
+        }
+        setStatusKind("ready");
+        setProgressPct(100);
+        setStatusText(
+          `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM) -> ${res.out_dir}`
+        );
+        setLastRunSummary({
+          title: `Đã tạo ${res.outputs.length} Project (${res.wav_count} WAV • ${res.bpm} BPM)`,
+          subtitle: res.out_dir,
+          files: res.outputs.map((o) => ({ daw: o.daw, path: o.output_path })),
+        });
+        pushLog(`[THÀNH CÔNG] ${res.wav_count} WAV @ ${res.bpm} BPM -> ${res.out_dir}`, "success");
+        if (res.markers && res.markers.length > 0) {
+          pushLog(`Đã tạo ${res.markers.length} Marker cấu trúc bài nhạc`, "info");
+        }
+        for (const o of res.outputs) {
+          pushLog(`  • ${o.daw} -> ${o.output_path}`, "info");
+        }
+        if (res.outputs.length > 0) {
+          addRecent({
+            kind: "multitrack",
+            title: res.project_name,
+            subtitle: `${res.outputs.length} DAW • ${res.wav_count} WAV`,
+            path: inspectedMt?.source_dir || inputsSnap[0],
+            output_path: res.outputs[res.outputs.length - 1].output_path,
+            bpm: res.bpm,
+            timestamp: nowTimeStr(),
+          });
+          const gsTarget =
+            res.outputs.find((o) => /\.(npr|cpr|rpp|als|dawproject|tracktionedit|ardour)$/i.test(o.output_path)) ||
+            res.outputs[0];
+          if (!settingsRef.current.quickRunOnDrop && gsTarget) {
+            setGsPrompt({
+              open: true,
+              projectName: res.project_name,
+              dawLabel: gsTarget.daw,
+              bpm: res.bpm,
+              markerCount: res.markers?.length ?? 0,
+              outputPath: gsTarget.output_path,
+            });
+          }
+        }
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Lỗi: ${msg}`);
+        pushLog(`[LỖI] ${msg}`, "error");
+        setLogOpen(true);
+      } finally {
+        setIsBusy(false);
+        setTimeout(() => setProgressPct(0), 1200);
+      }
+    },
+    [addRecent, buildSilencePayload, defaultOutDir, pushLog]
+  );
+
+  const runAudioAnalysis = useCallback(
+    (
+      wavPaths: string[],
+      target: "existing" | "multitrack",
+      opts?: { projectPath?: string; updateExistingBpm?: boolean; logSummary?: boolean; bpmOverride?: number | null }
+    ) => {
+      if (!wavPaths.length) return;
+      setAnalysisLoading(true);
+      invoke<AudioAnalysisResult>("analyze_audio", {
+        wavPaths,
+        includeStructure: settingsRef.current.detectMarkers,
+        bpmOverride: opts?.bpmOverride ?? null,
+      })
+        .then((res) => {
+          setBpmConfidence(res.confidence);
+          if (res.sections && res.sections.length > 0) {
+            setDetectedSections(res.sections);
+          }
+          if (res.key && res.key_short && res.camelot) {
+            setAudioKey({
+              key: res.key,
+              short: res.key_short,
+              camelot: res.camelot,
+              confidence: res.key_confidence,
+              a4_hz: res.a4_hz,
+              alt_key: res.alt_key,
+              alt_camelot: res.alt_camelot,
+            });
+          }
+          if (target === "multitrack") {
+            setMtDetectedBpm(res.bpm);
+          } else if (opts?.updateExistingBpm && res.score > 0.18 && opts.projectPath) {
+            const pPath = opts.projectPath;
+            setInspectedProject((prev) =>
+              prev && prev.path === pPath ? { ...prev, bpm: res.bpm, bpm_is_default: false } : prev
+            );
+          }
+          if (opts?.logSummary) {
+            const kStr = res.key ? ` • ${res.key} (${res.camelot})` : "";
+            pushLog(`Đã phân tích (${wavPaths.length} WAV): ${res.bpm.toFixed(1)} BPM${kStr}`, "info");
+          }
+        })
+        .catch((err) => {
+          if (opts?.logSummary) {
+            pushLog(`[Cảnh báo] Không phân tích được BPM/Key: ${err}`, "warn");
+          }
+        })
+        .finally(() => setAnalysisLoading(false));
+    },
+    [pushLog]
+  );
+
+  const loadExistingProject = useCallback(
+    async (path: string, autoRunIfQuick = false, pushHistory = true) => {
+      if (pushHistory) {
+        pushCurrentSceneToHistory();
+      }
+      setActiveView("existing");
+      setBusOverrides({});
+      setAudioKey(null);
+      setBpmConfidence(null);
+      setLastRunSummary(null);
+      setLastOutputPath(null);
+      setStatusKind("busy");
+      setStatusText(`Đang đọc Project: ${path}`);
+      try {
+        const data = await invoke<InspectedProject>("inspect_project", {
+          path,
+          groupVocals: settingsRef.current.groupVocals,
+          customBuses: settingsRef.current.busConfigs,
+        });
+        setInspectedProject(data);
+        setStatusKind("ready");
+        setStatusText(`Đã nạp ${data.tracks.length} track (${data.daw}) — Kiểm tra Bus rồi bấm Xuất`);
+        pushLog(`Đã nạp ${data.project_name} (${data.daw}, ${data.tracks.length} track)`, "info");
+
+        if (autoRunIfQuick && settingsRef.current.quickRunOnDrop) {
+          await executeOrganize(path, {});
+          return;
+        }
+
+        if (data.wav_paths.length > 0) {
+          runAudioAnalysis(data.wav_paths, "existing", {
+            projectPath: path,
+            updateExistingBpm: data.bpm_is_default && settingsRef.current.silence.auto_tempo,
+          });
+        }
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Không đọc được file: ${msg}`);
+        pushLog(`[LỖI] ${msg}`, "error");
+        setLogOpen(true);
+      }
+    },
+    [executeOrganize, pushCurrentSceneToHistory, pushLog, runAudioAnalysis]
+  );
+
+  const loadMultitrack = useCallback(
+    async (inputs: string[], autoRunIfQuick = false, preserveSelection = false, pushHistory = true) => {
+      if (!preserveSelection && pushHistory) {
+        pushCurrentSceneToHistory();
+      }
+      setActiveView("multitrack");
+      if (!preserveSelection) {
+        setBusOverrides({});
+        setExcludedTrackKeys(new Set());
+        setLastOutputPath(null);
+      }
+      setAudioKey(null);
+      setBpmConfidence(null);
+      setLastRunSummary(null);
+      setMtInputs(inputs);
+      setStatusKind("busy");
+      setStatusText("Đang quét danh sách file WAV multitrack...");
+      try {
+        const data = await invoke<InspectedMultitrack>("inspect_multitrack", {
+          inputs,
+          groupVocals: settingsRef.current.groupVocals,
+          customBuses: settingsRef.current.busConfigs,
+        });
+        setInspectedMt(data);
+        if (!preserveSelection) {
+          setMtProjectName(data.default_project_name);
+        }
+        setMtDetectedBpm(null);
+        if (!settingsRef.current.mtOutDir) {
+          updateSettings({ mtOutDir: data.default_out_dir });
+        }
+        setStatusKind("ready");
+        setStatusText(`Đã nạp ${data.wav_count} file WAV — Chọn track, kiểm tra Bus & thư mục lưu rồi bấm Tạo Project`);
+        pushLog(`Đã nạp ${data.wav_count} file WAV từ ${data.source_dir}`, "info");
+
+        if (autoRunIfQuick && settingsRef.current.quickRunOnDrop) {
+          await executeCreateMultitrack(inputs, data.default_project_name, {});
+          return;
+        }
+
+        const wavsForBpm = preserveSelection
+          ? data.tracks
+              .filter((t) => !excludedTrackKeys.has(trackKeyOf(t)))
+              .map((t) => t.wav_path || t.id)
+          : data.wav_paths;
+
+        if (wavsForBpm.length > 0) {
+          runAudioAnalysis(wavsForBpm, "multitrack");
+        }
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Lỗi nguồn WAV: ${msg}`);
+        pushLog(`[LỖI] ${msg}`, "error");
+        setLogOpen(true);
+      }
+    },
+    [excludedTrackKeys, executeCreateMultitrack, pushCurrentSceneToHistory, pushLog, runAudioAnalysis, updateSettings]
+  );
+
+  const loadGainStageProject = useCallback(
+    async (
+      path: string,
+      opts?: {
+        sectionsOverride?: SongSection[];
+        modeOverrides?: Record<string, "lufs" | "peak">;
+        cfgOverride?: GainStageConfigState;
+      }
+    ) => {
+      setActiveView("gainstage");
+      setIsBusy(true);
+      setProgressPct(20);
+      setStatusKind("busy");
+      setStatusText(`Đang phân tích Gain-Staging: ${path}`);
+      if (!opts?.sectionsOverride) {
+        setGsLastResult(null);
+      }
+      try {
+        const res = await invoke<GainStageAnalysis>("analyze_gainstage", {
+          payload: {
+            path,
+            gain_cfg: opts?.cfgOverride || settingsRef.current.gainstage,
+            sections_override: opts?.sectionsOverride,
+            mode_overrides: opts?.modeOverrides ?? gsModeOverrides,
+            custom_buses: settingsRef.current.busConfigs,
+          },
+        });
+        setGsAnalysis(res);
+        setStatusKind("ready");
+        setProgressPct(100);
+        setStatusText(
+          `Đã phân tích ${res.tracks.length} track • ${res.sections.length} Marker (${res.bpm} BPM)`
+        );
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Lỗi Gain-Staging: ${msg}`);
+        pushLog(`[LỖI Gain-Staging] ${msg}`, "error");
+        setLogOpen(true);
+      } finally {
+        setIsBusy(false);
+        setTimeout(() => setProgressPct(0), 900);
+      }
+    },
+    [gsModeOverrides, pushLog]
+  );
+
+  const executeRunGainStage = useCallback(
+    async (
+      targetPath: string,
+      opts?: {
+        sectionsOverride?: SongSection[];
+        modeOverrides?: Record<string, "lufs" | "peak">;
+        updateMarkers?: boolean;
+        overwrite?: boolean;
+      }
+    ) => {
+      setIsBusy(true);
+      setProgressPct(25);
+      setStatusKind("busy");
+      setStatusText(`Đang chạy Gain-Staging: ${targetPath}`);
+      pushLog(`Bắt đầu Auto Gain-Staging: ${targetPath}`, "info");
+      try {
+        const res = await invoke<GainStageRunResult>("run_gainstage", {
+          payload: {
+            path: targetPath,
+            gain_cfg: settingsRef.current.gainstage,
+            sections_override: opts?.sectionsOverride,
+            mode_overrides: opts?.modeOverrides,
+            update_markers: opts?.updateMarkers ?? true,
+            overwrite: opts?.overwrite ?? false,
+            custom_buses: settingsRef.current.busConfigs,
+          },
+        });
+        setGsLastResult(res);
+        if (res.analysis) {
+          setGsAnalysis(res.analysis);
+        }
+        setLastOutputPath(res.output_path);
+        setStatusKind("ready");
+        setProgressPct(100);
+        setStatusText(`${res.note} -> ${res.output_path}`);
+        pushLog(`[GAIN-STAGE] ${res.note} -> ${res.output_path}`, "success");
+        setLastRunSummary({
+          title: res.note,
+          subtitle: res.output_path,
+          files: [{ daw: res.daw, path: res.output_path }],
+        });
+      } catch (err) {
+        const msg = String(err);
+        setStatusKind("error");
+        setStatusText(`Lỗi Gain-Staging: ${msg}`);
+        pushLog(`[LỖI Gain-Staging] ${msg}`, "error");
+        setLogOpen(true);
+      } finally {
+        setIsBusy(false);
+        setTimeout(() => setProgressPct(0), 1000);
+      }
+    },
+    [pushLog]
+  );
+
+  const handleIncomingPaths = useCallback(
+    (paths: string[], fromDrop: boolean) => {
+      if (!paths.length || isBusyRef.current) return;
+      const allWavOrDir = paths.every((p) => !/\.[a-z0-9]+$/i.test(p) || /\.wav$/i.test(p));
+      if (!allWavOrDir && sceneStateRef.current.activeView === "gainstage") {
+        loadGainStageProject(paths[0]);
+        return;
+      }
+      if (allWavOrDir) {
+        loadMultitrack(paths, fromDrop);
+      } else {
+        loadExistingProject(paths[0], fromDrop);
+      }
+    },
+    [loadExistingProject, loadGainStageProject, loadMultitrack]
+  );
+
+  // Startup initialization
+  const didInitRef = useRef(false);
+  useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
+    Promise.all([
+      invoke<{ default_projects_dir: string }>("get_default_paths").catch(() => null),
+      invoke<Partial<AppSettings> | null>("load_settings").catch(() => null),
+      invoke<string | null>("get_initial_arg").catch(() => null),
+      invoke<{ guidance: string }>("get_ptsl_status").catch(() => null),
+    ]).then(([pathsData, saved, initialArg, ptsl]) => {
+      const defDir = pathsData?.default_projects_dir || "";
+      setDefaultOutDir(defDir);
+      if (ptsl?.guidance) setPtslGuidance(ptsl.guidance);
+      if (saved) {
+        const needsVocalDefaultMigration = !saved.schemaVersion || saved.schemaVersion < 2;
+        const effectiveGroupVocals = needsVocalDefaultMigration ? true : saved.groupVocals ?? true;
+        const needsBusMigration = !saved.schemaVersion || saved.schemaVersion < 4 || !Array.isArray(saved.busConfigs);
+        const mergedSettings: AppSettings = {
+          ...DEFAULT_SETTINGS,
+          ...saved,
+          schemaVersion: 5,
+          groupVocals: effectiveGroupVocals,
+          detectMarkers: saved.detectMarkers ?? true,
+          mtOutDir: saved.mtOutDir || defDir,
+          busConfigs: mergeBusConfigs(saved.busConfigs, effectiveGroupVocals),
+          silence: { ...DEFAULT_SETTINGS.silence, ...(saved.silence || {}) },
+          gainstage: { ...DEFAULT_GAINSTAGE, ...(saved.gainstage || {}) },
+          recent: Array.isArray(saved.recent) ? saved.recent : [],
+        };
+        settingsRef.current = mergedSettings;
+        setSettings(mergedSettings);
+        if (needsVocalDefaultMigration || needsBusMigration) {
+          invoke("save_settings", { settings: mergedSettings }).catch(() => {});
+        }
+      } else if (defDir) {
+        const nextSettings = { ...DEFAULT_SETTINGS, mtOutDir: defDir };
+        settingsRef.current = nextSettings;
+        setSettings(nextSettings);
+      }
+      setSettingsLoaded(true);
+      if (initialArg) {
+        handleIncomingPaths([initialArg], false);
+      }
+    });
+  }, [handleIncomingPaths]);
+
+  // Listen to progress + drag-and-drop events
+  useEffect(() => {
+    const unlistenProg = listen<EngineProgress>("engine-progress", (e) => {
+      setProgressPct(e.payload.pct);
+      setStatusText(e.payload.msg);
+    });
+    const unlistenDrop = getCurrentWebview().onDragDropEvent((event) => {
+      if (event.payload.type === "enter" || event.payload.type === "over") {
+        setIsDragging(true);
+      } else if (event.payload.type === "leave") {
+        setIsDragging(false);
+      } else if (event.payload.type === "drop") {
+        setIsDragging(false);
+        handleIncomingPaths(event.payload.paths, true);
+      }
+    });
+    return () => {
+      unlistenProg.then((fn) => fn());
+      unlistenDrop.then((fn) => fn());
+    };
+  }, [handleIncomingPaths]);
+
+  const browseProjectFile = async () => {
+    const sel = await openDialog({ multiple: false, filters: DAW_FILTERS });
+    if (typeof sel === "string") {
+      loadExistingProject(sel, false);
+    }
+  };
+
+  const browseMultitrackFolder = async () => {
+    const sel = await openDialog({ directory: true, multiple: false });
+    if (typeof sel === "string") {
+      loadMultitrack([sel], false);
+    }
+  };
+
+  const browseMultitrackWavs = async () => {
+    const sel = await openDialog({
+      multiple: true,
+      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+    });
+    if (Array.isArray(sel) && sel.length > 0) {
+      loadMultitrack(sel, false);
+    }
+  };
+
+  const browseOutDir = async () => {
+    const sel = await openDialog({
+      directory: true,
+      multiple: false,
+      defaultPath: settings.mtOutDir || defaultOutDir || undefined,
+    });
+    if (typeof sel === "string") {
+      updateSettings({ mtOutDir: sel });
+    }
+  };
+
+  const toggleTargetDaw = (key: string) => {
+    const cur = settings.mtTargetDaws;
+    const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+    updateSettings({ mtTargetDaws: next });
+  };
+
+  const selectedMtTracks = inspectedMt
+    ? inspectedMt.tracks.filter((t) => !excludedTrackKeys.has(trackKeyOf(t)))
+    : [];
+  const selectedMtWavPaths = selectedMtTracks
+    .map((t) => t.wav_path)
+    .filter((p): p is string => Boolean(p));
+
+  const canGoBack =
+    sceneHistory.length > 0 ||
+    (activeView === "existing" && inspectedProject !== null) ||
+    (activeView === "multitrack" && inspectedMt !== null);
+
+  const handleBack = useCallback(() => {
+    if (isBusyRef.current) return;
+    if (sceneHistory.length > 0) {
+      const prev = sceneHistory[sceneHistory.length - 1];
+      setSceneHistory((h) => h.slice(0, -1));
+      setActiveView(prev.view);
+      if (!prev.loaded) {
+        setAudioKey(null);
+        setBpmConfidence(null);
+        setLastOutputPath(null);
+        setLastRunSummary(null);
+        if (prev.view === "existing") {
+          setInspectedProject(null);
+          setBusOverrides({});
+        } else if (prev.view === "multitrack") {
+          setInspectedMt(null);
+          setMtInputs([]);
+          setExcludedTrackKeys(new Set());
+          setMtDetectedBpm(null);
+          setBusOverrides({});
+        }
+      }
+      setStatusKind("ready");
+      setStatusText("Đã quay lại màn hình trước");
+      return;
+    }
+
+    if (activeView === "existing" && inspectedProject) {
+      setAudioKey(null);
+      setBpmConfidence(null);
+      setLastOutputPath(null);
+      setLastRunSummary(null);
+      setInspectedProject(null);
+      setBusOverrides({});
+      setStatusKind("ready");
+      setStatusText("Sẵn sàng • Chọn lại Project hoặc thư mục Multitrack WAV");
+    } else if (activeView === "multitrack" && inspectedMt) {
+      setAudioKey(null);
+      setBpmConfidence(null);
+      setLastOutputPath(null);
+      setLastRunSummary(null);
+      setInspectedMt(null);
+      setMtInputs([]);
+      setExcludedTrackKeys(new Set());
+      setMtDetectedBpm(null);
+      setBusOverrides({});
+      setStatusKind("ready");
+      setStatusText("Sẵn sàng • Chọn lại Project hoặc thư mục Multitrack WAV");
+    }
+  }, [activeView, inspectedMt, inspectedProject, sceneHistory]);
+
+  // Alt + LeftArrow, Mouse Back button (button 3), and Ctrl+, for Configuration Modal
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === "ArrowLeft" && canGoBack) {
+        e.preventDefault();
+        handleBack();
+      } else if (e.ctrlKey && e.key === ",") {
+        e.preventDefault();
+        setConfigOpen((v) => !v);
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3 && canGoBack) {
+        e.preventDefault();
+        handleBack();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [canGoBack, handleBack]);
+
+  const handleRefreshSource = () => {
+    if (isBusy) return;
+    if (activeView === "existing" && inspectedProject) {
+      loadExistingProject(inspectedProject.path, false, false);
+    } else if (activeView === "multitrack" && mtInputs.length > 0) {
+      loadMultitrack(mtInputs, false, true, false);
+    }
+  };
+
+  const handleOpenSourceFolder = () => {
+    if (activeView === "existing" && inspectedProject) {
+      invoke("reveal_in_explorer", { path: inspectedProject.path }).catch(() => {});
+    } else if (activeView === "multitrack" && inspectedMt) {
+      invoke("reveal_in_explorer", { path: inspectedMt.source_dir }).catch(() => {});
+    }
+  };
+
+  const handleAddWavs = async () => {
+    if (isBusy || !inspectedMt) return;
+    const sel = await openDialog({
+      multiple: true,
+      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+    });
+    if (!Array.isArray(sel) || sel.length === 0) return;
+    const seen = new Set(inspectedMt.wav_paths.map((p) => p.toLowerCase()));
+    const merged = [...inspectedMt.wav_paths];
+    for (const p of sel) {
+      if (!seen.has(p.toLowerCase())) {
+        seen.add(p.toLowerCase());
+        merged.push(p);
+      }
+    }
+    await loadMultitrack(merged, false, true);
+  };
+
+  const handleReanalyzeAudio = () => {
+    const wavs =
+      activeView === "multitrack"
+        ? selectedMtWavPaths
+        : inspectedProject?.wav_paths || [];
+    if (analysisLoading || wavs.length === 0) return;
+    if (settings.silence.bpm_override) {
+      updateSilence({ bpm_override: "" });
+    }
+    runAudioAnalysis(wavs, activeView === "multitrack" ? "multitrack" : "existing", {
+      projectPath: inspectedProject?.path,
+      updateExistingBpm: true,
+      logSummary: true,
+    });
+  };
+
+  const parsedOverrideBpm = parseFloat(settings.silence.bpm_override);
+  const hasValidOverrideBpm =
+    !Number.isNaN(parsedOverrideBpm) && parsedOverrideBpm >= 20 && parsedOverrideBpm <= 300;
+  const effectiveExistingBpm = hasValidOverrideBpm
+    ? parsedOverrideBpm
+    : inspectedProject?.bpm ?? null;
+  const effectiveMtBpm = hasValidOverrideBpm ? parsedOverrideBpm : mtDetectedBpm;
+
+  const handleToggleBpmOctave = () => {
+    const cur = activeView === "multitrack" ? effectiveMtBpm : effectiveExistingBpm;
+    if (cur === null || cur <= 0) return;
+    const nextBpm = cur < 100 ? Math.round(cur * 20) / 10 : Math.round((cur / 2) * 10) / 10;
+    updateSilence({ bpm_override: String(nextBpm) });
+    pushLog(`Đã chuyển BPM sang ${nextBpm.toFixed(1)} BPM`, "info");
+  };
+
+  const toggleTrackIncluded = (trackKey: string) => {
+    setExcludedTrackKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(trackKey)) next.delete(trackKey);
+      else next.add(trackKey);
+      return next;
+    });
+  };
+
+  const setTracksIncluded = (trackKeys: string[], included: boolean) => {
+    setExcludedTrackKeys((prev) => {
+      const next = new Set(prev);
+      for (const k of trackKeys) {
+        if (included) next.delete(k);
+        else next.add(k);
+      }
+      return next;
+    });
+  };
+
+  const invertTrackSelection = () => {
+    if (!inspectedMt) return;
+    setExcludedTrackKeys((prev) => {
+      const next = new Set<string>();
+      for (const t of inspectedMt.tracks) {
+        const k = trackKeyOf(t);
+        if (!prev.has(k)) next.add(k);
+      }
+      return next;
+    });
+  };
+
+  const isWorkspaceLoaded =
+    (activeView === "existing" && inspectedProject !== null) ||
+    (activeView === "multitrack" && inspectedMt !== null);
+
+  useEffect(() => {
+    setSidebarOverride(null);
+  }, [isWorkspaceLoaded]);
+
+  const sidebarCollapsed = sidebarOverride !== null ? sidebarOverride : isWorkspaceLoaded;
+
+  const configSummary = (() => {
+    const s = settings.silence;
+    const enabledBuses = activeBusConfigs.filter((b) => b.enabled !== false);
+    const customCount = enabledBuses.filter((b) => b.isCustom).length;
+    const busText = `${enabledBuses.length} Bus${customCount > 0 ? ` (+${customCount})` : ""}`;
+    if (!s.enabled) {
+      return `Không cắt im lặng • ${busText}`;
+    }
+    const presetName =
+      s.preset === "natural"
+        ? "Tự nhiên"
+        : s.preset === "tight"
+        ? "Gọn gàng"
+        : s.preset === "custom"
+        ? "Tùy chỉnh"
+        : "Tiêu chuẩn";
+    const gridName =
+      s.grid_snap === "bar"
+        ? "1 Bar"
+        : s.grid_snap === "half_bar"
+        ? "1/2 Bar"
+        : s.grid_snap === "beat"
+        ? "1 Beat"
+        : s.grid_snap === "half_beat"
+        ? "1/2 Beat"
+        : "Tự do";
+    return `${presetName} • ${gridName} • ${busText}`;
+  })();
+
+  const runDisabledReason = isBusy
+    ? "Đang xử lý..."
+    : activeView === "existing"
+    ? !inspectedProject
+      ? "Hãy chọn hoặc kéo thả file Project DAW trước"
+      : ""
+    : activeView === "multitrack"
+    ? !inspectedMt
+      ? "Hãy chọn hoặc kéo thả thư mục WAV trước"
+      : selectedMtWavPaths.length === 0
+      ? "Hãy chọn ít nhất 1 file WAV để tạo Project"
+      : settings.mtTargetDaws.length === 0
+      ? "Hãy chọn ít nhất 1 DAW đích ở mục Xuất dự án"
+      : ""
+    : "Chuyển sang Sắp xếp Project hoặc Tạo từ Multitrack để thực hiện";
+
+  const canRun = !isBusy && runDisabledReason === "";
+
+  const handlePrimaryRun = () => {
+    if (activeView === "existing" && inspectedProject) {
+      executeOrganize(inspectedProject.path, busOverrides);
+    } else if (activeView === "multitrack" && inspectedMt) {
+      executeCreateMultitrack(selectedMtWavPaths, mtProjectName, busOverrides);
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <TitleBar canGoBack={canGoBack && !isBusy} onBack={handleBack} />
+
+      <div className="app-body">
+        <Sidebar
+          activeView={activeView}
+          onSelectView={navigateToView}
+          recentCount={settings.recent.length}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarOverride(!sidebarCollapsed)}
+          isBusy={isBusy}
+        />
+
+        <main className={`app-workspace ${isWorkspaceLoaded ? "board-mode" : ""}`}>
+          {activeView === "existing" && !inspectedProject && (
+            <div className="empty-state">
+              <div className="win-card hero-drop-card">
+                <div className="hero-icon-badge">
+                  <LayersIcon size={26} />
+                </div>
+                <h1 className="hero-title">Kéo thả Project DAW vào đây</h1>
+                <p className="hero-desc">
+                  App sẽ đọc toàn bộ track để bạn xem trước và chỉnh sửa phân loại Bus ngay trên
+                  giao diện trước khi xuất (hoặc bật <strong>Chạy nhanh 1-click</strong> trong Cấu hình).
+                </p>
+                <div className="hero-actions">
+                  <button className="win-btn accent lg" onClick={browseProjectFile}>
+                    <FolderIcon size={15} /> Chọn file Project...
+                  </button>
+                  <button className="win-btn lg" onClick={browseMultitrackFolder}>
+                    <MusicNoteIcon size={15} /> Hoặc mở thư mục WAV...
+                  </button>
+                </div>
+                <div className="hero-formats">
+                  Hỗ trợ: Nuendo (.npr) • Cubase (.cpr) • FL Studio (.flp) • Studio One (.dawproject) •
+                  Ableton (.als) • REAPER (.rpp) • Waveform • Ardour • Pro Tools (.txt phân tích)
+                </div>
+                <button
+                  type="button"
+                  className="hero-config-chip"
+                  onClick={() => setConfigOpen(true)}
+                  title="Mở hộp thoại Cấu hình xử lý (Ctrl+,)"
+                >
+                  <SlidersIcon size={12} /> Cấu hình: {configSummary}
+                  {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
+                </button>
+              </div>
+
+              {settings.recent.length > 0 && (
+                <div>
+                  <div className="section-heading">Mở gần đây</div>
+                  <div className="recent-grid">
+                    {settings.recent.slice(0, 4).map((r) => (
+                      <button
+                        key={r.output_path + r.timestamp}
+                        className="win-card recent-card"
+                        onClick={() =>
+                          r.kind === "existing"
+                            ? loadExistingProject(r.path, false)
+                            : loadMultitrack([r.path], false)
+                        }
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div className="recent-title">{r.title}</div>
+                          <div className="recent-sub">
+                            {r.subtitle}
+                            {r.bpm ? ` • ${r.bpm} BPM` : ""}
+                          </div>
+                        </div>
+                        <span className="win-pill">{r.timestamp}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeView === "existing" && inspectedProject && (
+            <BusPreviewBoard
+              mode="existing"
+              title={inspectedProject.project_name}
+              subtitle={inspectedProject.path}
+              dawBadge={inspectedProject.daw}
+              bpm={effectiveExistingBpm}
+              analysisLoading={analysisLoading}
+              bpmIsDefault={!hasValidOverrideBpm && inspectedProject.bpm_is_default}
+              bpmConfidence={bpmConfidence}
+              keyInfo={audioKey}
+              tracks={inspectedProject.tracks}
+              buses={inspectedProject.buses}
+              busConfigs={activeBusConfigs}
+              overrides={busOverrides}
+              groupVocals={settings.groupVocals}
+              onChangeTrackBus={(name, bus) => setBusOverrides((p) => ({ ...p, [name]: bus }))}
+              onAddCustomBus={handleAddCustomBus}
+              onUpdateBusConfig={handleUpdateBusConfig}
+              onDeleteCustomBus={handleDeleteCustomBus}
+              onResetOverrides={() => setBusOverrides({})}
+              onReloadSource={browseProjectFile}
+              onRefreshSource={handleRefreshSource}
+              onOpenSourceFolder={handleOpenSourceFolder}
+              onReanalyzeAudio={inspectedProject.wav_paths.length > 0 ? handleReanalyzeAudio : undefined}
+              onToggleBpmOctave={effectiveExistingBpm !== null ? handleToggleBpmOctave : undefined}
+              overwriteExisting={settings.overwriteExisting}
+              onToggleOverwrite={(v) => updateSettings({ overwriteExisting: v })}
+              configSummary={configSummary}
+              onOpenConfig={() => setConfigOpen(true)}
+              sections={detectedSections}
+              detectMarkers={settings.detectMarkers}
+              onToggleDetectMarkers={(v) => updateSettings({ detectMarkers: v })}
+              onRenameSection={(idx, label) =>
+                setDetectedSections((prev) =>
+                  prev.map((s, i) => (i === idx ? { ...s, label } : s))
+                )
+              }
+              isBusy={isBusy}
+            />
+          )}
+
+          {activeView === "multitrack" && !inspectedMt && (
+            <div className="empty-state">
+              <div className="win-card hero-drop-card">
+                <div className="hero-icon-badge">
+                  <MusicNoteIcon size={26} />
+                </div>
+                <h1 className="hero-title">Tạo Project mới từ Multitrack WAV</h1>
+                <p className="hero-desc">
+                  Kéo thả thư mục chứa stem WAV hoặc chọn các file WAV. App tự phân loại đa nhóm Bus nhạc cụ (tự ẩn Bus trống), đo
+                  BPM, cắt im lặng bám Grid và xuất ra thư mục Project bạn chọn.
+                </p>
+                <div className="hero-actions">
+                  <button className="win-btn accent lg" onClick={browseMultitrackFolder}>
+                    <FolderIcon size={15} /> Chọn thư mục WAV...
+                  </button>
+                  <button className="win-btn lg" onClick={browseMultitrackWavs}>
+                    Chọn từng file WAV...
+                  </button>
+                </div>
+                <div className="hero-formats">
+                  Thư mục lưu mặc định: {settings.mtOutDir || defaultOutDir}
+                </div>
+                <button
+                  type="button"
+                  className="hero-config-chip"
+                  onClick={() => setConfigOpen(true)}
+                  title="Mở hộp thoại Cấu hình xử lý (Ctrl+,)"
+                >
+                  <SlidersIcon size={12} /> Cấu hình: {configSummary}
+                  {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeView === "multitrack" && inspectedMt && (
+            <BusPreviewBoard
+              mode="multitrack"
+              title={mtProjectName || inspectedMt.default_project_name}
+              subtitle={`Nguồn: ${inspectedMt.source_dir}`}
+              dawBadge={`${inspectedMt.wav_count} WAV`}
+              bpm={effectiveMtBpm}
+              analysisLoading={analysisLoading}
+              bpmConfidence={bpmConfidence}
+              keyInfo={audioKey}
+              tracks={inspectedMt.tracks}
+              buses={inspectedMt.buses}
+              busConfigs={activeBusConfigs}
+              overrides={busOverrides}
+              groupVocals={settings.groupVocals}
+              onChangeTrackBus={(name, bus) => setBusOverrides((p) => ({ ...p, [name]: bus }))}
+              onAddCustomBus={handleAddCustomBus}
+              onUpdateBusConfig={handleUpdateBusConfig}
+              onDeleteCustomBus={handleDeleteCustomBus}
+              onResetOverrides={() => setBusOverrides({})}
+              onReloadSource={browseMultitrackFolder}
+              onRefreshSource={handleRefreshSource}
+              onOpenSourceFolder={handleOpenSourceFolder}
+              onAddWavs={handleAddWavs}
+              onReanalyzeAudio={handleReanalyzeAudio}
+              onToggleBpmOctave={effectiveMtBpm !== null ? handleToggleBpmOctave : undefined}
+              excludedTrackKeys={excludedTrackKeys}
+              onToggleTrackIncluded={toggleTrackIncluded}
+              onSetTracksIncluded={setTracksIncluded}
+              onInvertSelection={invertTrackSelection}
+              mtOutDir={settings.mtOutDir || defaultOutDir}
+              mtProjectName={mtProjectName}
+              mtCreateSubfolder={settings.mtCreateSubfolder}
+              mtCopyAudio={settings.mtCopyAudio}
+              mtTargetDaws={settings.mtTargetDaws}
+              targetDawLabels={inspectedMt.target_daws}
+              onChangeMtOutDir={(v) => updateSettings({ mtOutDir: v })}
+              onBrowseMtOutDir={browseOutDir}
+              onChangeMtProjectName={setMtProjectName}
+              onToggleMtSubfolder={(v) => updateSettings({ mtCreateSubfolder: v })}
+              onToggleMtCopyAudio={(v) => updateSettings({ mtCopyAudio: v })}
+              onToggleTargetDaw={toggleTargetDaw}
+              sections={detectedSections}
+              detectMarkers={settings.detectMarkers}
+              onToggleDetectMarkers={(v) => updateSettings({ detectMarkers: v })}
+              onRenameSection={(idx, label) =>
+                setDetectedSections((prev) =>
+                  prev.map((s, i) => (i === idx ? { ...s, label } : s))
+                )
+              }
+              isBusy={isBusy}
+            />
+          )}
+
+          {activeView === "gainstage" && (
+            <GainStageView
+              analysis={gsAnalysis}
+              gainConfig={settings.gainstage}
+              modeOverrides={gsModeOverrides}
+              updateMarkers={gsUpdateMarkers}
+              overwrite={gsOverwrite}
+              lastResult={gsLastResult}
+              recentProjects={settings.recent}
+              isBusy={isBusy}
+              onUpdateConfig={(patch) =>
+                updateSettings({ gainstage: { ...settingsRef.current.gainstage, ...patch } })
+              }
+              onToggleModeOverride={(trackKey, nextMode) => {
+                const nextOv = { ...gsModeOverrides, [trackKey]: nextMode };
+                setGsModeOverrides(nextOv);
+                if (gsAnalysis) {
+                  loadGainStageProject(gsAnalysis.path, {
+                    sectionsOverride: gsAnalysis.sections,
+                    modeOverrides: nextOv,
+                  });
+                }
+              }}
+              onSetUpdateMarkers={setGsUpdateMarkers}
+              onSetOverwrite={setGsOverwrite}
+              onUpdateSections={(nextSecs) =>
+                setGsAnalysis((prev) => (prev ? { ...prev, sections: nextSecs } : prev))
+              }
+              onBrowseProject={async () => {
+                const sel = await openDialog({ multiple: false, filters: DAW_FILTERS });
+                if (typeof sel === "string") {
+                  loadGainStageProject(sel);
+                }
+              }}
+              onLoadProject={(p) => loadGainStageProject(p)}
+              onReanalyze={() => {
+                if (gsAnalysis) {
+                  loadGainStageProject(gsAnalysis.path, {
+                    sectionsOverride: gsAnalysis.sections,
+                    modeOverrides: gsModeOverrides,
+                  });
+                }
+              }}
+              onApplyGainStage={() => {
+                if (gsAnalysis) {
+                  executeRunGainStage(gsAnalysis.path, {
+                    sectionsOverride: gsAnalysis.sections,
+                    modeOverrides: gsModeOverrides,
+                    updateMarkers: gsUpdateMarkers,
+                    overwrite: gsOverwrite,
+                  });
+                }
+              }}
+              onOpenOutputFolder={(p) => invoke("reveal_in_explorer", { path: p }).catch(() => {})}
+              onOpenInDaw={(p) => invoke("open_path_default", { path: p }).catch(() => {})}
+            />
+          )}
+
+          {activeView === "recent" && (
+            <div className="settings-view">
+              <div className="bus-toolbar">
+                <h2 className="preview-title">Project &amp; Multitrack gần đây</h2>
+                {settings.recent.length > 0 && (
+                  <button
+                    className="win-btn subtle"
+                    onClick={() => updateSettings({ recent: [] })}
+                    title="Chỉ xóa danh sách lịch sử trong Porgan, không xóa file trên ổ đĩa"
+                  >
+                    Xóa lịch sử (không xóa file)
+                  </button>
+                )}
+              </div>
+              {settings.recent.length === 0 ? (
+                <div className="win-card settings-card">
+                  <span style={{ color: "var(--win-text-muted)" }}>
+                    Chưa có project nào được xử lý gần đây. Hãy mở một project DAW hoặc thư mục WAV để bắt đầu.
+                  </span>
+                  <div className="hero-actions" style={{ justifyContent: "flex-start" }}>
+                    <button className="win-btn accent" onClick={browseProjectFile}>
+                      <FolderIcon size={14} /> Chọn file Project...
+                    </button>
+                    <button className="win-btn" onClick={browseMultitrackFolder}>
+                      <MusicNoteIcon size={14} /> Mở thư mục WAV...
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="recent-grid">
+                  {settings.recent.map((r) => (
+                    <div key={r.output_path + r.timestamp} className="win-card recent-card">
+                      <div
+                        style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
+                        onClick={() =>
+                          r.kind === "existing"
+                            ? loadExistingProject(r.path, false)
+                            : loadMultitrack([r.path], false)
+                        }
+                      >
+                        <div className="recent-title">{r.title}</div>
+                        <div className="recent-sub" title={r.output_path}>
+                          {r.subtitle}
+                          {r.bpm ? ` • ${r.bpm} BPM` : ""} • {r.output_path}
+                        </div>
+                      </div>
+                      <button
+                        className="win-btn compact"
+                        onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
+                      >
+                        Mở
+                      </button>
+                      <button
+                        type="button"
+                        className="win-icon-btn recent-remove-btn"
+                        aria-label={`Xóa ${r.title} khỏi danh sách gần đây`}
+                        title="Xóa khỏi danh sách gần đây (không xóa file trên ổ đĩa)"
+                        onClick={() =>
+                          updateSettings({
+                            recent: settings.recent.filter(
+                              (item) => !(item.output_path === r.output_path && item.timestamp === r.timestamp)
+                            ),
+                          })
+                        }
+                      >
+                        <ClearIcon size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeView === "settings" && (
+            <div className="settings-view">
+              <div className="win-card settings-card">
+                <h2 className="preview-title">Thư mục lưu mặc định cho Project mới</h2>
+                <div className="win-input-group">
+                  <input
+                    className="win-input"
+                    aria-label="Thư mục lưu mặc định cho Project mới"
+                    value={settings.mtOutDir}
+                    onChange={(e) => updateSettings({ mtOutDir: e.target.value })}
+                  />
+                  <button className="win-btn" onClick={browseOutDir}>
+                    Chọn thư mục...
+                  </button>
+                  <button className="win-btn subtle" onClick={() => updateSettings({ mtOutDir: defaultOutDir })}>
+                    Mặc định
+                  </button>
+                </div>
+              </div>
+
+              <div className="win-card settings-card">
+                <h2 className="preview-title">Khả năng hỗ trợ theo từng DAW</h2>
+                <div className="daw-cap-table">
+                  <div className="daw-cap-row daw-cap-head">
+                    <span>DAW / Định dạng</span>
+                    <span>Sắp xếp Project</span>
+                    <span>Tạo từ WAV</span>
+                  </div>
+                  {[
+                    ["Nuendo (.npr) / Cubase (.cpr)", "Đầy đủ (Bus, màu, tempo, silence)", "Đầy đủ"],
+                    ["FL Studio 25 (.flp)", "Đầy đủ (Playlist, Mixer, silence)", "Đầy đủ"],
+                    ["Studio One / Bitwig (.dawproject)", "Đầy đủ", "Đầy đủ"],
+                    ["Ableton (.als) / REAPER (.rpp)", "Đầy đủ", "Đầy đủ"],
+                    ["Waveform (.tracktionedit) / Ardour (.ardour)", "Đầy đủ", "Đầy đủ"],
+                    ["Avid Pro Tools (.txt / .ptx)", "Phân tích .txt / Hướng dẫn PTSL", "Không hỗ trợ"],
+                    ["Studio One Legacy (.song)", "Chỉ đọc (khuyên xuất .dawproject)", "Không hỗ trợ"],
+                  ].map(([daw, ex, mt]) => (
+                    <div key={daw} className="daw-cap-row">
+                      <span>{daw}</span>
+                      <span className="daw-cap-muted">{ex}</span>
+                      <span className="daw-cap-muted">{mt}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="win-card settings-card">
+                <div className="bus-toolbar">
+                  <h2 className="preview-title">Pro Tools (PTSL) &amp; Studio One (.song)</h2>
+                  {ptslGuidance && (
+                    <button
+                      type="button"
+                      className="win-btn compact"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(ptslGuidance).catch(() => {});
+                        setCopiedPtsl(true);
+                        setTimeout(() => setCopiedPtsl(false), 1800);
+                      }}
+                    >
+                      {copiedPtsl ? "Đã sao chép" : "Sao chép hướng dẫn"}
+                    </button>
+                  )}
+                </div>
+                <pre className="ptsl-pre">{ptslGuidance || "Đang tải hướng dẫn PTSL..."}</pre>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <LogDrawer
+        open={logOpen}
+        entries={logs}
+        onClear={() => setLogs([])}
+        onClose={() => setLogOpen(false)}
+      />
+
+      {lastRunSummary && (
+        <div className="result-banner">
+          <span className="cmd-dot" />
+          <span className="result-banner-title">{lastRunSummary.title}</span>
+          <div className="result-banner-files">
+            {lastRunSummary.files.map((f) => (
+              <button
+                key={f.path}
+                type="button"
+                className="win-pill bpm-pill success"
+                onClick={() => invoke("reveal_in_explorer", { path: f.path })}
+                title={`Mở trong Explorer: ${f.path}`}
+              >
+                {f.daw}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="win-icon-btn"
+            aria-label="Đóng thông báo kết quả"
+            onClick={() => setLastRunSummary(null)}
+          >
+            <ClearIcon size={11} />
+          </button>
+        </div>
+      )}
+
+      <footer className="win-commandbar">
+        <div className="cmd-progress-track">
+          <div className="cmd-progress-fill" style={{ width: `${progressPct}%` }} />
+        </div>
+
+        <div className="cmd-status-group">
+          <span className={`cmd-dot ${statusKind}`} />
+          <span className="cmd-status-text" title={statusText}>
+            {statusText}
+          </span>
+        </div>
+
+        <div className="cmd-actions">
+          <button
+            className={`win-btn subtle ${configOpen ? "active-filter" : ""}`}
+            onClick={() => setConfigOpen((v) => !v)}
+            title={`Cấu hình xử lý (Ctrl+,) • ${configSummary}`}
+          >
+            <SlidersIcon size={14} /> Cấu hình
+            {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
+          </button>
+          <button className="win-btn subtle" onClick={() => setLogOpen(!logOpen)}>
+            <TerminalIcon size={14} /> Nhật ký ({logs.length})
+          </button>
+          <button
+            className="win-btn"
+            disabled={!lastOutputPath}
+            onClick={() => lastOutputPath && invoke("reveal_in_explorer", { path: lastOutputPath })}
+          >
+            <FolderIcon size={14} /> Mở thư mục
+          </button>
+          <button
+            className="win-btn"
+            disabled={!lastOutputPath}
+            onClick={() => lastOutputPath && invoke("open_path_default", { path: lastOutputPath })}
+          >
+            <ExternalIcon size={14} /> Mở bằng DAW
+          </button>
+          <button
+            className="win-btn accent"
+            disabled={!canRun}
+            title={runDisabledReason || undefined}
+            onClick={handlePrimaryRun}
+          >
+            <PlayIcon size={13} />
+            {activeView === "multitrack"
+              ? inspectedMt
+                ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
+                : "Tạo Project & Sắp xếp"
+              : inspectedProject
+              ? `Xuất Project (${inspectedProject.tracks.length} track)`
+              : "Xuất Project đã sắp xếp"}
+          </button>
+        </div>
+      </footer>
+
+      <ConfigModal
+        open={configOpen}
+        mode={activeView === "multitrack" ? "multitrack" : "existing"}
+        settings={settings}
+        defaultOutDir={defaultOutDir}
+        busConfigs={activeBusConfigs}
+        onUpdateSettings={updateSettings}
+        onUpdateSilence={updateSilence}
+        onAddCustomBus={handleAddCustomBus}
+        onUpdateBusConfig={handleUpdateBusConfig}
+        onDeleteCustomBus={handleDeleteCustomBus}
+        onResetBusConfigs={handleResetBusConfigs}
+        onBrowseOutDir={browseOutDir}
+        onResetDefaults={() =>
+          persistSettings({
+            ...settingsRef.current,
+            quickRunOnDrop: false,
+            colorChildren: true,
+            groupVocals: true,
+            overwriteExisting: false,
+            detectMarkers: true,
+            mtOutDir: defaultOutDir,
+            mtCreateSubfolder: true,
+            mtCopyAudio: false,
+            busConfigs: BUILTIN_BUS_DEFAULTS,
+            silence: { ...DEFAULT_SETTINGS.silence },
+            gainstage: { ...DEFAULT_GAINSTAGE },
+          })
+        }
+        onClose={() => setConfigOpen(false)}
+      />
+
+      {gsPrompt && (
+        <GainStagePromptModal
+          open={gsPrompt.open}
+          projectName={gsPrompt.projectName}
+          dawLabel={gsPrompt.dawLabel}
+          bpm={gsPrompt.bpm}
+          markerCount={gsPrompt.markerCount}
+          outputPath={gsPrompt.outputPath}
+          isBusy={isBusy}
+          onOpenPreview={() => {
+            const p = gsPrompt.outputPath;
+            setGsPrompt(null);
+            loadGainStageProject(p);
+          }}
+          onRunNow={async () => {
+            const p = gsPrompt.outputPath;
+            setGsPrompt(null);
+            await executeRunGainStage(p, { updateMarkers: true, overwrite: false });
+          }}
+          onOpenInDaw={() => {
+            const p = gsPrompt.outputPath;
+            setGsPrompt(null);
+            invoke("open_path_default", { path: p }).catch(() => {});
+          }}
+          onClose={() => setGsPrompt(null)}
+        />
+      )}
+
+      {isDragging && (
+        <div className="drop-overlay">
+          <div className="drop-overlay-box">
+            <LayersIcon size={34} />
+            <h3>Thả vào đây để nạp Project hoặc Multitrack WAV</h3>
+            <p>Hỗ trợ file Project DAW (.npr, .cpr, .flp, .als, .rpp...) hoặc thư mục WAV</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
