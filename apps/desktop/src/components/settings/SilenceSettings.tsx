@@ -39,14 +39,7 @@ export const SilenceSettings: React.FC<SilenceSettingsProps> = ({
       <div className={!s.enabled ? "st-disabled-block" : ""}>
         <section className="st-group">
           <div className="st-group-head-row">
-            <div>
-              <h3 className="st-group-title">{isVi ? "Preset cắt im lặng" : "Silence Presets"}</h3>
-              <p className="st-row-desc">
-                {isVi
-                  ? "Chỉnh bất kỳ tham số nào bên dưới sẽ tự động chuyển sang chế độ Custom."
-                  : "Editing any parameter below switches the active preset to Custom."}
-              </p>
-            </div>
+            <h3 className="st-group-title">{isVi ? "Preset cắt im lặng" : "Silence Presets"}</h3>
             {s.preset === "custom" && (
               <span className="win-pill accent">{isVi ? "Tùy chỉnh (Custom)" : "Custom"}</span>
             )}

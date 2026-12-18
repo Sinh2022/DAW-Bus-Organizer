@@ -84,7 +84,7 @@ const BusManagerRow: React.FC<{
   };
 
   return (
-    <div className={`st-bus-row ${!isEnabled ? "disabled" : ""}`}>
+    <div className={`st-bus-row ${!isEnabled ? "disabled" : ""}`} title={desc}>
       <div className="st-bus-main">
         <label className="cfg-color-swatch" style={{ backgroundColor: bus.hex_color }}>
           <input
@@ -127,7 +127,6 @@ const BusManagerRow: React.FC<{
               <span className="st-bus-count">{trackCount} trk</span>
             )}
           </div>
-          {desc && <div className="st-bus-desc">{desc}</div>}
           {rowErr && <div className="st-inline-err">{rowErr}</div>}
         </div>
 
@@ -179,16 +178,16 @@ const BusManagerRow: React.FC<{
                 ? "Nhập từ khóa cách nhau bởi dấu phẩy (VD: sax, solo horn, sub808)"
                 : "Comma-separated track keywords (e.g. sax, solo horn, sub808)"
             }
+            title={
+              isVi
+                ? "Khớp trực tiếp trong Python classifier khi nạp hoặc xuất project."
+                : "Matched directly by the Python classifier during inspect and export."
+            }
             value={kwDraft}
             onChange={(e) => setKwDraft(e.target.value)}
             onBlur={commitKeywords}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
-          <span className="st-bus-kw-hint">
-            {isVi
-              ? "Khớp trực tiếp trong Python classifier khi nạp hoặc xuất project."
-              : "Matched directly by the Python classifier during inspect and export."}
-          </span>
         </div>
       )}
     </div>
@@ -288,16 +287,9 @@ export const BusSettings: React.FC<BusSettingsProps> = ({
 
       <section className="st-group" data-setting-id="busManager">
         <div className="st-group-head-row">
-          <div>
-            <h3 className="st-group-title">
-              {isVi ? "Quản lý Bus & Từ khóa" : "Bus Manager & Classifier Keywords"}
-            </h3>
-            <p className="st-row-desc">
-              {isVi
-                ? "Các Bus mặc định không có track sẽ tự ẩn trên bảng kéo thả. FX BUS luôn bật làm nhóm dự phòng."
-                : "Empty built-in Buses auto-hide on the Preview Board. FX BUS remains enabled as the catch-all fallback."}
-            </p>
-          </div>
+          <h3 className="st-group-title">
+            {isVi ? "Quản lý Bus & Từ khóa" : "Bus Manager & Classifier Keywords"}
+          </h3>
           <button type="button" className="win-btn compact" onClick={onResetBusConfigs}>
             <ResetIcon size={12} />
             <span>{isVi ? "Đặt lại định nghĩa Bus" : "Reset Bus definitions"}</span>

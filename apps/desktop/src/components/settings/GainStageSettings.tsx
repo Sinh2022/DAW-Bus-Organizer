@@ -18,16 +18,19 @@ export const GainStageSettings: React.FC<GainStageSettingsProps> = ({
   const g = settings.gainstage;
   const errs = validateGainStageConfig(g);
 
+  const gsWarnTip = isVi
+    ? "Auto Gain-Staging chỉ điều chỉnh Clip Gain chuẩn bị trước khi mix (pre-mix), không phải mastering limiter và không thay thế cân bằng fader."
+    : "Auto Gain-Staging adjusts pre-mix Clip Gain only. It is not a mastering limiter or a substitute for mix balancing.";
+
   return (
     <div className="st-cat-stack">
-      <div className="st-warn-banner">
-        {isVi
-          ? "Lưu ý kỹ thuật: Auto Gain-Staging chỉ điều chỉnh Clip Gain chuẩn bị trước khi mix (pre-mix), không phải mastering limiter và không thay thế cân bằng fader."
-          : "Audio note: Auto Gain-Staging adjusts pre-mix Clip Gain only. It is not a mastering limiter or a substitute for mix balancing."}
-      </div>
-
       <section className="st-group" data-setting-id="gainstageBasic">
-        <h3 className="st-group-title">{isVi ? "Tham số cơ bản" : "Basic Gain-Staging Defaults"}</h3>
+        <div className="st-row-label-line">
+          <h3 className="st-group-title">{isVi ? "Tham số cơ bản" : "Basic Gain-Staging Defaults"}</h3>
+          <span className="st-help-tip" tabIndex={0} aria-label={gsWarnTip} data-tip={gsWarnTip}>
+            ?
+          </span>
+        </div>
 
         <SettingRow
           label={isVi ? "Mục tiêu độ lớn trung bình (0 VU)" : "Average level target (0 VU)"}

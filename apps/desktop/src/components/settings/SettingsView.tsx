@@ -172,7 +172,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <header className="st-topbar">
         <div className="st-topbar-title">
           <h1 className="st-h1">{t("settings.title")}</h1>
-          <p className="st-subtitle">{t("settings.subtitle")}</p>
         </div>
 
         <div className="st-topbar-right">
@@ -207,7 +206,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           )}
                         </span>
                       </div>
-                      <div className="st-search-item-desc">{item.description}</div>
                     </button>
                   ))
                 )}
@@ -275,10 +273,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div ref={contentRef} className="io-settings-content">
           <div className="st-cat-header">
-            <div>
-              <h2 className="st-cat-title">{t(activeCatMeta.titleKey)}</h2>
-              <p className="st-cat-desc">{t(activeCatMeta.descKey)}</p>
-            </div>
+            <h2 className="st-cat-title">{t(activeCatMeta.titleKey)}</h2>
             {activeCategory !== "compatibility" && (
               <button
                 type="button"

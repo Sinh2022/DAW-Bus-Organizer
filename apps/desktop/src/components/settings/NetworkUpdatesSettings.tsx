@@ -252,14 +252,7 @@ export const NetworkUpdatesSettings: React.FC<NetworkUpdatesSettingsProps> = ({
         </label>
 
         <div className="io-status-card" style={{ marginTop: 8 }}>
-          <div>
-            <div className="io-sub-strong">Porgan v{appVersion}</div>
-            <div className="io-sub-muted">
-              {isVi
-                ? "Kiểm tra trực tiếp từ GitHub Releases (Sinh2022/Porgan)"
-                : "Checks directly against GitHub Releases (Sinh2022/Porgan)"}
-            </div>
-          </div>
+          <div className="io-sub-strong">Porgan v{appVersion}</div>
           <button
             type="button"
             className="win-btn win-btn-accent"

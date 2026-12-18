@@ -31,22 +31,23 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
     : isVi ? "Chờ nạp Project / Audio" : "Pending Project / Audio";
 
   const effectiveValue = bpmCheck.value ?? projectBpm ?? detectedBpm;
+  const precedenceTip = isVi
+    ? "Thứ tự ưu tiên: BPM thủ công (20–300) > Tempo gốc của Project (nếu không phải 120/130 mặc định) > Tự động đo từ WAV."
+    : "Precedence rule: Valid Manual BPM Override (20–300) > Project Tempo (unless factory default 120/130 with Auto-Detect enabled) > Audio Detection.";
 
   return (
     <div className="st-cat-stack">
       <div className="st-status-banner">
         <span className="st-status-dot ok" />
-        <div>
+        <span>
           <strong>
             {isVi ? "Nguồn BPM hiệu lực:" : "Effective BPM source:"} {effectiveSource}
             {effectiveValue !== null ? ` (${effectiveValue} BPM)` : ""}
           </strong>
-          <div className="st-row-desc" style={{ marginTop: 2 }}>
-            {isVi
-              ? "Thứ tự ưu tiên: BPM thủ công (20–300) > Tempo gốc của Project (nếu không phải 120/130 mặc định) > Tự động đo từ WAV."
-              : "Precedence rule: Valid Manual BPM Override (20–300) > Project Tempo (unless factory default 120/130 with Auto-Detect enabled) > Audio Detection."}
-          </div>
-        </div>
+        </span>
+        <span className="st-help-tip" tabIndex={0} aria-label={precedenceTip} data-tip={precedenceTip}>
+          ?
+        </span>
       </div>
 
       <section className="st-group">
@@ -102,17 +103,6 @@ export const TempoSettings: React.FC<TempoSettingsProps> = ({
           </div>
         </SettingRow>
       </section>
-
-      <div className="st-info-card">
-        <div className="st-info-card-title">
-          {isVi ? "Phân tích Key & Camelot" : "Key & Camelot Detection"}
-        </div>
-        <p className="st-info-card-body">
-          {isVi
-            ? "Porgan tự động đo tông nhạc (Key), mã Camelot và tần số chuẩn A4 khi nạp WAV. Kết quả hiển thị trực tiếp trên thanh thông số workspace."
-            : "Porgan automatically analyzes musical Key, Camelot wheel notation, and A4 reference tuning when loading WAV stems, displaying results in the workspace header."}
-        </p>
-      </div>
     </div>
   );
 };

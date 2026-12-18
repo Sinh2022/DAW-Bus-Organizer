@@ -242,13 +242,6 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             {mode === "existing" ? (
               <QuickToggleRow
                 label={isVi ? "Ghi đè file project gốc (.bak)" : "Overwrite original project (.bak)"}
-                hint={
-                  settings.overwriteExisting
-                    ? isVi
-                      ? "Sẽ kiểm tra .bak và hỏi xác nhận trước khi ghi đè."
-                      : "Verifies .bak backup and asks confirmation before writing."
-                    : undefined
-                }
                 dangerHint={settings.overwriteExisting}
                 checked={settings.overwriteExisting}
                 onChange={(v) => onUpdateSettings({ overwriteExisting: v }, { immediate: true })}

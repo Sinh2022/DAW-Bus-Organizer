@@ -15,34 +15,26 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
 }) => {
   const isVi = settings.system.general.language === "vi-VN";
 
+  const safetyTip = isVi
+    ? "Organize Existing: mặc định xuất file _Organized (khi bật Ghi đè sẽ kiểm tra .bak và hỏi xác nhận). Multitrack Create: luôn tạo mới tại thư mục xuất, không bao giờ sửa WAV gốc."
+    : "Organize Existing: writes _Organized copy by default (Overwrite verifies .bak and asks confirmation). Multitrack Create: always writes to Output Folder, never modifies source WAVs.";
+
   return (
     <div className="st-cat-stack">
-      <div className="st-safety-grid">
-        <div className="st-info-card">
-          <div className="st-info-card-title">
-            {isVi ? "1. Sắp xếp Project có sẵn (Organize Existing)" : "1. Organize Existing Project"}
-          </div>
-          <p className="st-info-card-body">
-            {settings.overwriteExisting
-              ? isVi
-                ? "Đang bật chế độ GHI ĐÈ: Porgan sẽ tạo bản sao lưu <tên_file>.bak cùng thư mục, kiểm tra đọc được bản sao lưu rồi mới ghi đè file gốc (và luôn hỏi xác nhận trước khi chạy)."
-                : "OVERWRITE enabled: Porgan creates <project>.bak in the same folder, verifies the backup is readable, asks for final confirmation, and only then replaces the original file."
-              : isVi
-              ? "An toàn mặc định: Porgan luôn xuất ra file mới có hậu tố _Organized (ví dụ Song_Organized.npr), giữ nguyên 100% file project gốc."
-              : "Safe by default: Porgan writes a new copy with _Organized suffix (e.g. Song_Organized.npr) and leaves your original project untouched."}
-          </p>
-        </div>
-
-        <div className="st-info-card">
-          <div className="st-info-card-title">
-            {isVi ? "2. Tạo Project từ Multitrack WAV" : "2. Create New Multitrack Project"}
-          </div>
-          <p className="st-info-card-body">
-            {isVi
-              ? "Luôn tạo file project mới tại Thư mục xuất đã chọn. Không bao giờ ghi đè, di chuyển hay xóa các file WAV stem gốc."
-              : "Always writes brand-new project files into your configured Output Folder. Never overwrites, moves, or deletes your original WAV stems."}
-          </p>
-        </div>
+      <div className="st-status-banner">
+        <span className="st-status-dot ok" />
+        <span>
+          {settings.overwriteExisting
+            ? isVi
+              ? "Chế độ Ghi đè: Tạo & kiểm tra .bak + hỏi xác nhận"
+              : "Overwrite mode: Verified .bak backup + confirmation"
+            : isVi
+            ? "Chế độ An toàn: Xuất bản sao _Organized, giữ nguyên file gốc"
+            : "Safe mode: Writes _Organized copy, keeps original intact"}
+        </span>
+        <span className="st-help-tip" tabIndex={0} aria-label={safetyTip} data-tip={safetyTip}>
+          ?
+        </span>
       </div>
 
       <section className="st-group">
@@ -61,13 +53,6 @@ export const ProjectSafetySettings: React.FC<ProjectSafetySettingsProps> = ({
           }
           checked={settings.overwriteExisting}
           dangerHint
-          warning={
-            settings.overwriteExisting
-              ? isVi
-                ? "Cảnh báo: Đang bật ghi đè file gốc. Porgan sẽ hiển thị hộp thoại xác nhận đường dẫn nguồn và file .bak trước khi thực thi."
-                : "Warning: Original file replacement is enabled. A confirmation dialog showing the source path and .bak backup will appear before writing."
-              : null
-          }
           highlighted={highlightedId === "overwriteExisting"}
           onChange={(v) => onUpdateSettings({ overwriteExisting: v })}
         />

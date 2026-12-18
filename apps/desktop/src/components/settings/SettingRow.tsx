@@ -20,7 +20,6 @@ export const SettingRow: React.FC<SettingRowProps> = ({
   label,
   description,
   unit,
-  warning,
   error,
   highlighted,
   onResetField,
@@ -36,8 +35,17 @@ export const SettingRow: React.FC<SettingRowProps> = ({
         <div className="st-row-label-line">
           <span className="st-row-label">{label}</span>
           {unit && <span className="st-unit-badge">{unit}</span>}
+          {description && (
+            <span
+              className="st-help-tip"
+              tabIndex={0}
+              aria-label={description}
+              data-tip={description}
+            >
+              ?
+            </span>
+          )}
         </div>
-        {description && <p className="st-row-desc">{description}</p>}
       </div>
       <div className="st-row-control">
         {children}
@@ -54,7 +62,6 @@ export const SettingRow: React.FC<SettingRowProps> = ({
         )}
       </div>
     </div>
-    {warning && <div className="st-inline-warn">{warning}</div>}
     {error && <div className="st-inline-err">{error}</div>}
   </div>
 );

@@ -81,12 +81,14 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
             <span className="st-row-label">
               {isVi ? "Thư mục lưu Project mới" : "Default project output folder"}
             </span>
+            {dirCheck && (
+              <span className={`st-cap-pill ${dirCheck.writable ? "full" : "partial"}`}>
+                {dirCheck.writable
+                  ? isVi ? "Ghi được" : "Writable"
+                  : isVi ? "Không ghi được" : "Not writable"}
+              </span>
+            )}
           </div>
-          <p className="st-row-desc">
-            {isVi
-              ? "Áp dụng mặc định cho các phiên Tạo Project từ Multitrack WAV (bạn vẫn có thể đổi riêng trong từng phiên)."
-              : "Destination for newly created multitrack DAW projects. You can still override this per session in the Multitrack workspace."}
-          </p>
           <div className="win-input-group">
             <input
               className="win-input"
@@ -116,16 +118,10 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
               {isVi ? "Mặc định" : "Reset"}
             </button>
           </div>
-          {dirCheck && (
-            <div className={`st-dir-status ${dirCheck.writable ? "ok" : "warn"}`}>
-              <span>
-                {dirCheck.writable
-                  ? isVi
-                    ? `Đường dẫn hợp lệ & có quyền ghi: ${dirCheck.resolved}`
-                    : `Accessible & writable: ${dirCheck.resolved}`
-                  : dirCheck.warning ||
-                    (isVi ? "Thư mục không khả dụng hoặc không có quyền ghi." : "Directory is unavailable or not writable.")}
-              </span>
+          {dirCheck && !dirCheck.writable && (
+            <div className="st-inline-err">
+              {dirCheck.warning ||
+                (isVi ? "Thư mục không khả dụng hoặc không có quyền ghi." : "Directory is unavailable or not writable.")}
             </div>
           )}
         </div>
@@ -159,16 +155,9 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
 
       <section className="st-group">
         <div className="st-group-head-row">
-          <div>
-            <h3 className="st-group-title">
-              {isVi ? "Danh sách DAW đích mặc định" : "Default Target DAWs"}
-            </h3>
-            <p className="st-row-desc">
-              {isVi
-                ? "Đồng bộ trực tiếp với màn hình Tạo từ Multitrack. Cần chọn ít nhất 1 DAW."
-                : "Synchronized canonically with the Multitrack workspace selector. At least one target DAW is required."}
-            </p>
-          </div>
+          <h3 className="st-group-title">
+            {isVi ? "Danh sách DAW đích mặc định" : "Default Target DAWs"}
+          </h3>
           <span className="win-pill accent">
             {settings.mtTargetDaws.length} / {WRITABLE_DAW_CAPABILITIES.length}{" "}
             {isVi ? "đã chọn" : "selected"}
@@ -183,7 +172,7 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
             const checked = settings.mtTargetDaws.includes(daw.id);
             const isPartial = daw.silenceFades === "partial" || daw.gainStage === "partial";
             return (
-              <label key={daw.id} className={`st-daw-card ${checked ? "selected" : ""}`}>
+              <label key={daw.id} className={`st-daw-card ${checked ? "selected" : ""}`} title={daw.summary}>
                 <div className="st-daw-card-top">
                   <input
                     type="checkbox"
@@ -196,7 +185,6 @@ export const DawExportSettings: React.FC<DawExportSettingsProps> = ({
                     {isPartial ? "Partial" : "Full"}
                   </span>
                 </div>
-                <div className="st-daw-summary">{daw.summary}</div>
               </label>
             );
           })}

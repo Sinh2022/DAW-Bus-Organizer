@@ -20,12 +20,6 @@ export const CompatibilitySettings: React.FC<CompatibilitySettingsProps> = ({ la
   const isVi = lang === "vi-VN";
   return (
     <div className="st-cat-stack" data-setting-id="dawCompatibility">
-      <p className="st-row-desc">
-        {isVi
-          ? "Bảng năng lực được tạo trực tiếp từ cấu hình backend của Porgan. Các định dạng chỉ hỗ trợ một phần hoặc chỉ đọc được ghi chú rõ giới hạn."
-          : "Derived directly from Porgan's shared DAW capability definitions. Partial or read-only limitations are explicitly noted."}
-      </p>
-
       <div className="gs-table-wrap">
         <table className="gs-table st-compat-table">
           <thead>

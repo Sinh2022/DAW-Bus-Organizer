@@ -44,11 +44,6 @@ export const MarkerSettings: React.FC<MarkerSettingsProps> = ({
             </span>
           ))}
         </div>
-        <p className="st-row-desc" style={{ marginTop: 8 }}>
-          {isVi
-            ? "Mọi định dạng DAW hỗ trợ xuất (Nuendo, Cubase, FL Studio, DAWproject, REAPER, Ableton, Waveform, Ardour) đều hỗ trợ ghi Marker cấu trúc. Studio One (.song) chỉ đọc được, cần xuất .dawproject để ghi Marker."
-            : "Native marker writing is supported across all 8 writable DAW formats (Nuendo, Cubase, FL Studio, DAWproject, REAPER, Ableton, Waveform, Ardour). Legacy Studio One (.song) is read-only."}
-        </p>
         <div style={{ marginTop: 10 }}>
           <button type="button" className="win-btn" onClick={onOpenGainStageWorkspace}>
             {isVi ? "Mở trình chỉnh sửa Marker theo Project →" : "Open Gain-Staging Marker Timeline →"}
