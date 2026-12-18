@@ -1404,7 +1404,7 @@ export const App: React.FC = () => {
 
               {settings.recent.length > 0 && (
                 <div>
-                  <div className="section-heading">Mở gần đây</div>
+                  <div className="section-heading">{effectiveLang === "vi-VN" ? "Mở gần đây" : "Recent"}</div>
                   <div className="recent-grid">
                     {settings.recent.slice(0, 4).map((r) => (
                       <button
@@ -1435,6 +1435,7 @@ export const App: React.FC = () => {
           {activeView === "existing" && inspectedProject && (
             <BusPreviewBoard
               mode="existing"
+              lang={effectiveLang}
               title={inspectedProject.project_name}
               subtitle={inspectedProject.path}
               dawBadge={inspectedProject.daw}
@@ -1480,29 +1481,26 @@ export const App: React.FC = () => {
                 <div className="hero-icon-badge">
                   <MusicNoteIcon size={26} />
                 </div>
-                <h1 className="hero-title">Tạo Project mới từ Multitrack WAV</h1>
-                <p className="hero-desc">
-                  Kéo thả thư mục chứa stem WAV hoặc chọn các file WAV. App tự phân loại đa nhóm Bus nhạc cụ (tự ẩn Bus trống), đo
-                  BPM, cắt im lặng bám Grid và xuất ra thư mục Project bạn chọn.
-                </p>
+                <h1 className="hero-title">{t("hero.multitrackTitle")}</h1>
+                <p className="hero-desc">{t("hero.multitrackDesc")}</p>
                 <div className="hero-actions">
                   <button className="win-btn accent lg" onClick={browseMultitrackFolder}>
-                    <FolderIcon size={15} /> Chọn thư mục WAV...
+                    <FolderIcon size={15} /> {t("hero.chooseFolder")}
                   </button>
                   <button className="win-btn lg" onClick={browseMultitrackWavs}>
-                    Chọn từng file WAV...
+                    {t("hero.chooseFiles")}
                   </button>
                 </div>
                 <div className="hero-formats">
-                  Thư mục lưu mặc định: {settings.mtOutDir || defaultOutDir}
+                  {effectiveLang === "vi-VN" ? "Thư mục lưu mặc định:" : "Default output folder:"} {settings.mtOutDir || defaultOutDir}
                 </div>
                 <button
                   type="button"
                   className="hero-config-chip"
                   onClick={() => setConfigOpen(true)}
-                  title="Mở hộp thoại Cấu hình xử lý (Ctrl+,)"
+                  title="Ctrl+,"
                 >
-                  <SlidersIcon size={12} /> Cấu hình: {configSummary}
+                  <SlidersIcon size={12} /> {t("cmd.config")}: {configSummary}
                   {settings.quickRunOnDrop && <span className="quick-mode-pill">1-Click</span>}
                 </button>
               </div>
@@ -1512,8 +1510,9 @@ export const App: React.FC = () => {
           {activeView === "multitrack" && inspectedMt && (
             <BusPreviewBoard
               mode="multitrack"
+              lang={effectiveLang}
               title={mtProjectName || inspectedMt.default_project_name}
-              subtitle={`Nguồn: ${inspectedMt.source_dir}`}
+              subtitle={`${effectiveLang === "vi-VN" ? "Nguồn" : "Source"}: ${inspectedMt.source_dir}`}
               dawBadge={`${inspectedMt.wav_count} WAV`}
               bpm={effectiveMtBpm}
               analysisLoading={analysisLoading}
@@ -1565,6 +1564,7 @@ export const App: React.FC = () => {
 
           {activeView === "gainstage" && (
             <GainStageView
+              lang={effectiveLang}
               analysis={gsAnalysis}
               gainConfig={settings.gainstage}
               modeOverrides={gsModeOverrides}
@@ -1624,28 +1624,26 @@ export const App: React.FC = () => {
           {activeView === "recent" && (
             <div className="settings-view">
               <div className="bus-toolbar">
-                <h2 className="preview-title">Project &amp; Multitrack gần đây</h2>
+                <h2 className="preview-title">{t("recent.title")}</h2>
                 {settings.recent.length > 0 && (
                   <button
                     className="win-btn subtle"
                     onClick={() => updateSettings({ recent: [] })}
-                    title="Chỉ xóa danh sách lịch sử trong Porgan, không xóa file trên ổ đĩa"
+                    title={effectiveLang === "vi-VN" ? "Chỉ xóa lịch sử trong Porgan, không xóa file trên ổ đĩa" : "Clear history list only (keeps files on disk)"}
                   >
-                    Xóa lịch sử (không xóa file)
+                    {t("recent.clearAll")}
                   </button>
                 )}
               </div>
               {settings.recent.length === 0 ? (
                 <div className="win-card settings-card">
-                  <span style={{ color: "var(--win-text-muted)" }}>
-                    Chưa có project nào được xử lý gần đây. Hãy mở một project DAW hoặc thư mục WAV để bắt đầu.
-                  </span>
+                  <span style={{ color: "var(--win-text-muted)" }}>{t("recent.empty")}</span>
                   <div className="hero-actions" style={{ justifyContent: "flex-start" }}>
                     <button className="win-btn accent" onClick={browseProjectFile}>
-                      <FolderIcon size={14} /> Chọn file Project...
+                      <FolderIcon size={14} /> {t("hero.chooseProject")}
                     </button>
                     <button className="win-btn" onClick={browseMultitrackFolder}>
-                      <MusicNoteIcon size={14} /> Mở thư mục WAV...
+                      <MusicNoteIcon size={14} /> {t("hero.chooseFolder")}
                     </button>
                   </div>
                 </div>
@@ -1671,13 +1669,13 @@ export const App: React.FC = () => {
                         className="win-btn compact"
                         onClick={() => invoke("reveal_in_explorer", { path: r.output_path })}
                       >
-                        Mở
+                        {effectiveLang === "vi-VN" ? "Mở" : "Open"}
                       </button>
                       <button
                         type="button"
                         className="win-icon-btn recent-remove-btn"
-                        aria-label={`Xóa ${r.title} khỏi danh sách gần đây`}
-                        title="Xóa khỏi danh sách gần đây (không xóa file trên ổ đĩa)"
+                        aria-label={`Remove ${r.title}`}
+                        title={effectiveLang === "vi-VN" ? "Xóa khỏi danh sách gần đây" : "Remove from recent list"}
                         onClick={() =>
                           updateSettings({
                             recent: settings.recent.filter(
@@ -1775,7 +1773,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="win-pill bpm-pill success"
                 onClick={() => invoke("reveal_in_explorer", { path: f.path })}
-                title={`Mở trong Explorer: ${f.path}`}
+                title={`${effectiveLang === "vi-VN" ? "Mở trong Explorer" : "Show in Explorer"}: ${f.path}`}
               >
                 {f.daw}
               </button>
@@ -1784,7 +1782,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="win-icon-btn"
-            aria-label="Đóng thông báo kết quả"
+            aria-label={effectiveLang === "vi-VN" ? "Đóng thông báo kết quả" : "Dismiss result banner"}
             onClick={() => setLastRunSummary(null)}
           >
             <ClearIcon size={11} />
@@ -1855,17 +1853,26 @@ export const App: React.FC = () => {
             <PlayIcon size={13} />
             {activeView === "multitrack"
               ? inspectedMt
-                ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
-                : "Tạo Project & Sắp xếp"
+                ? effectiveLang === "vi-VN"
+                  ? `Tạo ${settings.mtTargetDaws.length} Project (${selectedMtWavPaths.length} WAV)`
+                  : `Create ${settings.mtTargetDaws.length} Project(s) (${selectedMtWavPaths.length} WAV)`
+                : effectiveLang === "vi-VN"
+                  ? "Tạo Project & Sắp xếp"
+                  : "Create & Organize Project"
               : inspectedProject
-              ? `Xuất Project (${inspectedProject.tracks.length} track)`
-              : "Xuất Project đã sắp xếp"}
+                ? effectiveLang === "vi-VN"
+                  ? `Xuất Project (${inspectedProject.tracks.length} track)`
+                  : `Export Project (${inspectedProject.tracks.length} tracks)`
+                : effectiveLang === "vi-VN"
+                  ? "Xuất Project đã sắp xếp"
+                  : "Export Organized Project"}
           </button>
         </div>
       </footer>
 
       <ConfigModal
         open={configOpen}
+        lang={effectiveLang}
         mode={activeView === "multitrack" ? "multitrack" : "existing"}
         settings={settings}
         defaultOutDir={defaultOutDir}
@@ -1899,6 +1906,7 @@ export const App: React.FC = () => {
       {gsPrompt && (
         <GainStagePromptModal
           open={gsPrompt.open}
+          lang={effectiveLang}
           projectName={gsPrompt.projectName}
           dawLabel={gsPrompt.dawLabel}
           bpm={gsPrompt.bpm}
@@ -1940,8 +1948,16 @@ export const App: React.FC = () => {
         <div className="drop-overlay">
           <div className="drop-overlay-box">
             <LayersIcon size={34} />
-            <h3>Thả vào đây để nạp Project hoặc Multitrack WAV</h3>
-            <p>Hỗ trợ file Project DAW (.npr, .cpr, .flp, .als, .rpp...) hoặc thư mục WAV</p>
+            <h3>
+              {effectiveLang === "vi-VN"
+                ? "Thả vào đây để nạp Project hoặc Multitrack WAV"
+                : "Drop DAW Project or Multitrack WAV here"}
+            </h3>
+            <p>
+              {effectiveLang === "vi-VN"
+                ? "Hỗ trợ file Project DAW (.npr, .cpr, .flp, .als, .rpp...) hoặc thư mục WAV"
+                : "Supports DAW projects (.npr, .cpr, .flp, .als, .rpp...) or WAV folders"}
+            </p>
           </div>
         </div>
       )}

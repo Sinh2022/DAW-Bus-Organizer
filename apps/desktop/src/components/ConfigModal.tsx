@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BUS_COLOR_PALETTE } from "../busCatalog";
-import { AppSettings, CustomBusConfig, SilenceConfigState } from "../types";
+import { AppSettings, CustomBusConfig, LanguageCode, SilenceConfigState } from "../types";
 import { ClearIcon, FolderIcon, PlusIcon, ResetIcon, SlidersIcon, TrashIcon } from "./Icons";
 
 interface ConfigModalProps {
   open: boolean;
+  lang?: LanguageCode;
   mode: "existing" | "multitrack";
   settings: AppSettings;
   defaultOutDir: string;
@@ -99,12 +100,13 @@ const ModalToggleRow: React.FC<{
 
 const ConfigBusRow: React.FC<{
   bus: CustomBusConfig;
+  isVi: boolean;
   onUpdate: (
     id: string,
     patch: Partial<Pick<CustomBusConfig, "name" | "hex_color" | "enabled">>
   ) => boolean;
   onDelete: (id: string) => void;
-}> = ({ bus, onUpdate, onDelete }) => {
+}> = ({ bus, isVi, onUpdate, onDelete }) => {
   const [draftName, setDraftName] = useState(bus.name);
   const [nameErr, setNameErr] = useState(false);
 
@@ -171,9 +173,9 @@ const ConfigBusRow: React.FC<{
       />
 
       {bus.isCustom ? (
-        <span className="cfg-bus-badge custom">Tùy chỉnh</span>
+        <span className="cfg-bus-badge custom">{isVi ? "Tùy chỉnh" : "Custom"}</span>
       ) : isCatchAll ? (
-        <span className="cfg-bus-badge">Mặc định</span>
+        <span className="cfg-bus-badge">{isVi ? "Mặc định" : "Default"}</span>
       ) : null}
 
       {bus.isCustom ? (
@@ -181,14 +183,17 @@ const ConfigBusRow: React.FC<{
           type="button"
           className="win-icon-btn cfg-bus-del"
           onClick={() => onDelete(bus.id)}
-          title={`Xóa Bus "${bus.name}"`}
-          aria-label={`Xóa Bus ${bus.name}`}
+          title={isVi ? `Xóa Bus "${bus.name}"` : `Delete Bus "${bus.name}"`}
+          aria-label={`Delete Bus ${bus.name}`}
         >
           <TrashIcon size={12} />
         </button>
       ) : isCatchAll ? (
-        <span className="cfg-bus-locked" title="Bus mặc định chứa các track FX hoặc chưa phân loại">
-          Luôn bật
+        <span
+          className="cfg-bus-locked"
+          title={isVi ? "Bus mặc định chứa các track FX hoặc chưa phân loại" : "Catch-all bus for FX and unmatched tracks"}
+        >
+          {isVi ? "Luôn bật" : "Always on"}
         </span>
       ) : (
         <button
@@ -208,6 +213,7 @@ const ConfigBusRow: React.FC<{
 
 export const ConfigModal: React.FC<ConfigModalProps> = ({
   open,
+  lang = "en-US",
   settings,
   defaultOutDir,
   busConfigs,
@@ -227,6 +233,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
   const [addBusErr, setAddBusErr] = useState("");
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const s = settings.silence;
+  const isVi = lang === "vi-VN";
 
   const trimmedBpm = s.bpm_override.trim();
   const parsedBpm = Number(trimmedBpm);
@@ -255,19 +262,19 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cfg-modal" role="dialog" aria-modal="true" aria-label="Cấu hình xử lý">
+      <div className="cfg-modal" role="dialog" aria-modal="true" aria-label={isVi ? "Cấu hình xử lý" : "Processing Settings"}>
         <div className="cfg-header">
           <div className="cfg-title-wrap">
             <SlidersIcon size={15} className="cfg-title-icon" />
-            <h3 className="cfg-title">Cấu hình xử lý</h3>
+            <h3 className="cfg-title">{isVi ? "Cấu hình xử lý" : "Processing Settings"}</h3>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             className="win-icon-btn"
             onClick={onClose}
-            aria-label="Đóng hộp thoại Cấu hình"
-            title="Đóng (Esc)"
+            aria-label={isVi ? "Đóng hộp thoại Cấu hình" : "Close Settings"}
+            title={isVi ? "Đóng (Esc)" : "Close (Esc)"}
           >
             <ClearIcon size={12} />
           </button>
@@ -281,7 +288,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             className={`cfg-tab-btn ${tab === "dsp" ? "active" : ""}`}
             onClick={() => setTab("dsp")}
           >
-            Tempo &amp; Cắt im lặng
+            {isVi ? "Tempo & Cắt im lặng" : "Tempo & Silence"}
           </button>
           <button
             type="button"
@@ -290,7 +297,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             className={`cfg-tab-btn ${tab === "bus" ? "active" : ""}`}
             onClick={() => setTab("bus")}
           >
-            Bus &amp; Luồng chạy
+            {isVi ? "Bus & Luồng chạy" : "Bus & Workflow"}
           </button>
           <button
             type="button"
@@ -299,7 +306,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             className={`cfg-tab-btn ${tab === "output" ? "active" : ""}`}
             onClick={() => setTab("output")}
           >
-            Thư mục xuất
+            {isVi ? "Thư mục xuất" : "Output Folder"}
           </button>
         </div>
 
@@ -311,22 +318,24 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                 <div className="cfg-grid-2">
                   <div>
                     <label className="win-field-label" htmlFor="cfg-bpm-input">
-                      BPM thủ công (20–300)
+                      {isVi ? "BPM thủ công (20–300)" : "Manual BPM (20–300)"}
                     </label>
                     <input
                       id="cfg-bpm-input"
                       className="win-input"
-                      placeholder="Tự động đo"
+                      placeholder={isVi ? "Tự động đo" : "Auto-detect"}
                       value={s.bpm_override}
                       onChange={(e) => onUpdateSilence({ bpm_override: e.target.value })}
                     />
                     {bpmInvalid && (
-                      <div className="cfg-inline-warn">BPM hợp lệ từ 20 đến 300</div>
+                      <div className="cfg-inline-warn">
+                        {isVi ? "BPM hợp lệ từ 20 đến 300" : "BPM must be between 20 and 300"}
+                      </div>
                     )}
                   </div>
                   <div>
                     <label className="win-field-label" htmlFor="cfg-grid-select">
-                      Bám Grid theo nhịp
+                      {isVi ? "Bám Grid theo nhịp" : "Grid Snap"}
                     </label>
                     <select
                       id="cfg-grid-select"
@@ -340,16 +349,20 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                         })
                       }
                     >
-                      <option value="bar">1 Bar (Ô nhịp)</option>
+                      <option value="bar">{isVi ? "1 Bar (Ô nhịp)" : "1 Bar"}</option>
                       <option value="half_bar">1/2 Bar</option>
-                      <option value="beat">1 Beat (Phách)</option>
+                      <option value="beat">{isVi ? "1 Beat (Phách)" : "1 Beat"}</option>
                       <option value="half_beat">1/2 Beat</option>
-                      <option value="off">Tắt (Tự do)</option>
+                      <option value="off">{isVi ? "Tắt (Tự do)" : "Off (Free)"}</option>
                     </select>
                   </div>
                 </div>
                 <ModalToggleRow
-                  label="Tự động đo BPM nếu project đang ở tempo mặc định (120 / 130 BPM)"
+                  label={
+                    isVi
+                      ? "Tự động đo BPM nếu project đang ở tempo mặc định (120 / 130 BPM)"
+                      : "Auto-detect BPM when project is at factory default tempo (120 / 130 BPM)"
+                  }
                   checked={s.auto_tempo}
                   onChange={(v) => onUpdateSilence({ auto_tempo: v })}
                 />
@@ -358,34 +371,49 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
               <div className="cfg-group">
                 <div className="cfg-silence-head">
                   <ModalToggleRow
-                    label="Cắt khoảng im lặng, tạo Fade In/Out & gom đầu cắt theo nhóm"
+                    label={
+                      isVi
+                        ? "Cắt khoảng im lặng, tạo Fade In/Out & gom đầu cắt theo nhóm"
+                        : "Cut silence, create Fade In/Out & align Bus boundaries"
+                    }
                     checked={s.enabled}
                     onChange={(v) => onUpdateSilence({ enabled: v })}
                   />
                   {s.preset === "custom" && (
-                    <span className="win-pill accent cfg-custom-pill">Tùy chỉnh</span>
+                    <span className="win-pill accent cfg-custom-pill">{isVi ? "Tùy chỉnh" : "Custom"}</span>
                   )}
                 </div>
 
                 <div className={`cfg-silence-fields ${!s.enabled ? "disabled" : ""}`}>
                   <div className="cfg-preset-grid">
-                    {(["natural", "standard", "tight"] as const).map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled={!s.enabled}
-                        className={`cfg-preset-card ${s.preset === key ? "active" : ""}`}
-                        onClick={() => onUpdateSilence(PRESETS[key].values)}
-                      >
-                        <span className="cfg-preset-name">{PRESETS[key].label}</span>
-                        <span className="cfg-preset-desc">{PRESETS[key].desc}</span>
-                      </button>
-                    ))}
+                    {(["natural", "standard", "tight"] as const).map((key) => {
+                      const pLabel = isVi
+                        ? PRESETS[key].label
+                        : key === "natural"
+                          ? "Natural"
+                          : key === "standard"
+                            ? "Standard"
+                            : "Tight";
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          disabled={!s.enabled}
+                          className={`cfg-preset-card ${s.preset === key ? "active" : ""}`}
+                          onClick={() => onUpdateSilence(PRESETS[key].values)}
+                        >
+                          <span className="cfg-preset-name">{pLabel}</span>
+                          <span className="cfg-preset-desc">{PRESETS[key].desc}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="cfg-grid-3">
                     <div>
-                      <label className="win-field-label" htmlFor="cfg-thresh">Ngưỡng (dB)</label>
+                      <label className="win-field-label" htmlFor="cfg-thresh">
+                        {isVi ? "Ngưỡng (dB)" : "Threshold (dB)"}
+                      </label>
                       <input
                         id="cfg-thresh"
                         type="number"
@@ -401,7 +429,9 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="win-field-label" htmlFor="cfg-minsil">Im lặng tối thiểu (s)</label>
+                      <label className="win-field-label" htmlFor="cfg-minsil">
+                        {isVi ? "Im lặng tối thiểu (s)" : "Min Silence (s)"}
+                      </label>
                       <input
                         id="cfg-minsil"
                         type="number"
@@ -418,7 +448,9 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="win-field-label" htmlFor="cfg-align">Gom đầu nhóm (s)</label>
+                      <label className="win-field-label" htmlFor="cfg-align">
+                        {isVi ? "Gom đầu nhóm (s)" : "Align Window (s)"}
+                      </label>
                       <input
                         id="cfg-align"
                         type="number"
@@ -472,7 +504,9 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                   </div>
 
                   <div className="cfg-dsp-note">
-                    Gom mốc IN/OUT cùng Bus • IN lùi floor, OUT tiến ceil theo Grid • Ghi native DAW fade.
+                    {isVi
+                      ? "Gom mốc IN/OUT cùng Bus • IN lùi floor, OUT tiến ceil theo Grid • Ghi native DAW fade."
+                      : "Aligns IN/OUT per Bus • Snaps IN floor / OUT ceil to Grid • Writes native DAW fades."}
                   </div>
                 </div>
               </div>
@@ -483,33 +517,53 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             <>
               <div className="cfg-group">
                 <ModalToggleRow
-                  label="Tô màu track con theo màu Bus"
-                  hint="Tự đồng bộ màu sắc cho toàn bộ track nằm trong mỗi Bus"
+                  label={isVi ? "Tô màu track con theo màu Bus" : "Color child tracks to match Bus"}
+                  hint={
+                    isVi
+                      ? "Tự đồng bộ màu sắc cho toàn bộ track nằm trong mỗi Bus"
+                      : "Syncs track and clip colors with their parent Bus group"
+                  }
                   checked={settings.colorChildren}
                   onChange={(v) => onUpdateSettings({ colorChildren: v })}
                 />
                 <ModalToggleRow
-                  label="Tự động tạo Marker cấu trúc bài nhạc"
-                  hint="Phân tích đa track tạo Marker INTRO, VERSE, PRE, CHORUS, POST, BRIDGE, FINAL CHORUS, OUTRO bám Bar Grid"
+                  label={isVi ? "Tự động tạo Marker cấu trúc bài nhạc" : "Auto-create Song Structure Markers"}
+                  hint={
+                    isVi
+                      ? "Phân tích đa track tạo Marker INTRO, VERSE, PRE, CHORUS, POST, BRIDGE, FINAL CHORUS, OUTRO bám Bar Grid"
+                      : "Detects INTRO, VERSE, PRE, CHORUS, POST, BRIDGE, FINAL CHORUS, OUTRO aligned to Bar Grid"
+                  }
                   checked={settings.detectMarkers}
                   onChange={(v) => onUpdateSettings({ detectMarkers: v })}
                 />
                 <ModalToggleRow
-                  label="Gom Vocal vào VOCAL BUS"
-                  hint="Mặc định gom vào VOCAL BUS; tắt nếu dự án chỉ có 1 track Vocal lẻ"
+                  label={isVi ? "Gom Vocal vào VOCAL BUS" : "Group Vocals into VOCAL BUS"}
+                  hint={
+                    isVi
+                      ? "Mặc định gom vào VOCAL BUS; tắt nếu dự án chỉ có 1 track Vocal lẻ"
+                      : "Enabled by default; disable for projects with a single vocal track"
+                  }
                   checked={settings.groupVocals}
                   onChange={(v) => onUpdateSettings({ groupVocals: v })}
                 />
                 <ModalToggleRow
-                  label="Ghi đè trực tiếp file project gốc (.bak)"
-                  hint="Chỉ áp dụng khi Sắp xếp Project — luôn tạo bản sao lưu .bak trước khi ghi đè"
+                  label={isVi ? "Ghi đè trực tiếp file project gốc (.bak)" : "Overwrite original project (.bak)"}
+                  hint={
+                    isVi
+                      ? "Chỉ áp dụng khi Sắp xếp Project — luôn tạo bản sao lưu .bak trước khi ghi đè"
+                      : "Applies to Organize Project only — always creates a .bak backup first"
+                  }
                   dangerHint={settings.overwriteExisting}
                   checked={settings.overwriteExisting}
                   onChange={(v) => onUpdateSettings({ overwriteExisting: v })}
                 />
                 <ModalToggleRow
-                  label="Chạy nhanh 1-click khi kéo thả"
-                  hint="Tự xử lý ngay khi thả file/thư mục từ Explorer (bỏ qua bước xem trước Bus)"
+                  label={isVi ? "Chạy nhanh 1-click khi kéo thả" : "Quick 1-click on drag-and-drop"}
+                  hint={
+                    isVi
+                      ? "Tự xử lý ngay khi thả file/thư mục từ Explorer (bỏ qua bước xem trước Bus)"
+                      : "Export immediately upon dropping files/folders (skips Bus Preview Board)"
+                  }
                   checked={settings.quickRunOnDrop}
                   onChange={(v) => onUpdateSettings({ quickRunOnDrop: v })}
                 />
@@ -518,18 +572,22 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
               <div className="cfg-group">
                 <div className="cfg-bus-head">
                   <div>
-                    <div className="insp-section-title">Danh sách Bus &amp; Màu sắc</div>
+                    <div className="insp-section-title">
+                      {isVi ? "Danh sách Bus & Màu sắc" : "Bus Groups & Colors"}
+                    </div>
                     <div className="cfg-dsp-note">
-                      Đang bật {busConfigs.filter((b) => b.enabled !== false).length} nhóm • Bus trống sẽ tự ẩn trên bảng kéo thả
+                      {isVi
+                        ? `Đang bật ${busConfigs.filter((b) => b.enabled !== false).length} nhóm • Bus trống sẽ tự ẩn trên bảng kéo thả`
+                        : `${busConfigs.filter((b) => b.enabled !== false).length} Buses enabled • Empty Buses auto-hide on the board`}
                     </div>
                   </div>
                   <button
                     type="button"
                     className="win-link-btn"
                     onClick={onResetBusConfigs}
-                    title="Khôi phục tên và màu mặc định cho các Bus"
+                    title={isVi ? "Khôi phục tên và màu mặc định cho các Bus" : "Reset Bus names and colors to defaults"}
                   >
-                    Đặt lại Bus
+                    {isVi ? "Đặt lại Bus" : "Reset Buses"}
                   </button>
                 </div>
 
@@ -537,12 +595,12 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                   <label
                     className="cfg-color-swatch"
                     style={{ backgroundColor: newBusColor }}
-                    title={`Chọn màu cho Bus mới (${newBusColor})`}
+                    title={`Color (${newBusColor})`}
                   >
                     <input
                       type="color"
                       className="cfg-color-native"
-                      aria-label="Chọn màu cho Bus mới"
+                      aria-label="New Bus Color"
                       value={newBusColor}
                       onChange={(e) => setNewBusColor(e.target.value.toUpperCase())}
                     />
@@ -550,7 +608,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                   <input
                     type="text"
                     className="win-input compact"
-                    placeholder="Tên Bus mới (VD: HORN, SUB, FX 2...)"
+                    placeholder={isVi ? "Tên Bus mới (VD: HORN, SUB, FX 2...)" : "New Bus name (e.g. HORN, SUB...)"}
                     value={newBusName}
                     onChange={(e) => {
                       setNewBusName(e.target.value);
@@ -563,7 +621,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                           setNewBusName("");
                           setAddBusErr("");
                         } else {
-                          setAddBusErr("Tên Bus trống hoặc đã tồn tại.");
+                          setAddBusErr(isVi ? "Tên Bus trống hoặc đã tồn tại." : "Bus name is empty or already exists.");
                         }
                       }
                     }}
@@ -577,11 +635,11 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                         setNewBusName("");
                         setAddBusErr("");
                       } else {
-                        setAddBusErr("Tên Bus trống hoặc đã tồn tại.");
+                        setAddBusErr(isVi ? "Tên Bus trống hoặc đã tồn tại." : "Bus name is empty or already exists.");
                       }
                     }}
                   >
-                    <PlusIcon size={12} /> Thêm Bus
+                    <PlusIcon size={12} /> {isVi ? "Thêm Bus" : "Add Bus"}
                   </button>
                 </div>
                 {addBusErr && <div className="cfg-inline-warn">{addBusErr}</div>}
@@ -591,6 +649,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                     <ConfigBusRow
                       key={bus.id}
                       bus={bus}
+                      isVi={isVi}
                       onUpdate={onUpdateBusConfig}
                       onDelete={onDeleteCustomBus}
                     />
@@ -604,7 +663,9 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             <div className="cfg-group">
               <div>
                 <label className="win-field-label" htmlFor="cfg-default-outdir">
-                  Thư mục lưu mặc định (áp dụng cho các phiên Multitrack mới)
+                  {isVi
+                    ? "Thư mục lưu mặc định (áp dụng cho các phiên Multitrack mới)"
+                    : "Default output folder (for new Multitrack sessions)"}
                 </label>
                 <div className="win-input-group">
                   <input
@@ -615,26 +676,34 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                     placeholder={defaultOutDir}
                   />
                   <button type="button" className="win-btn" onClick={onBrowseOutDir}>
-                    <FolderIcon size={14} /> Chọn...
+                    <FolderIcon size={14} /> {isVi ? "Chọn..." : "Browse..."}
                   </button>
                   <button
                     type="button"
                     className="win-btn subtle"
                     onClick={() => onUpdateSettings({ mtOutDir: defaultOutDir })}
                   >
-                    Mặc định
+                    {isVi ? "Mặc định" : "Default"}
                   </button>
                 </div>
               </div>
               <ModalToggleRow
-                label="Tạo thư mục con theo tên Project"
-                hint="Tự động tạo thư mục riêng cho từng bài hát khi xuất Multitrack"
+                label={isVi ? "Tạo thư mục con theo tên Project" : "Create Project Subfolder"}
+                hint={
+                  isVi
+                    ? "Tự động tạo thư mục riêng cho từng bài hát khi xuất Multitrack"
+                    : "Creates a dedicated folder named after the project"
+                }
                 checked={settings.mtCreateSubfolder}
                 onChange={(v) => onUpdateSettings({ mtCreateSubfolder: v })}
               />
               <ModalToggleRow
-                label="Copy file WAV vào thư mục Audio/ mới"
-                hint="Sao chép toàn bộ stem WAV sang thư mục Project mới để tự chứa độc lập"
+                label={isVi ? "Copy file WAV vào thư mục Audio/ mới" : "Copy WAV files into Audio/"}
+                hint={
+                  isVi
+                    ? "Sao chép toàn bộ stem WAV sang thư mục Project mới để tự chứa độc lập"
+                    : "Copies all WAV stems into the new project's Audio/ folder"
+                }
                 checked={settings.mtCopyAudio}
                 onChange={(v) => onUpdateSettings({ mtCopyAudio: v })}
               />
@@ -644,10 +713,10 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
 
         <div className="cfg-footer">
           <button type="button" className="win-btn subtle" onClick={onResetDefaults}>
-            <ResetIcon size={13} /> Đặt lại mặc định
+            <ResetIcon size={13} /> {isVi ? "Đặt lại mặc định" : "Reset Defaults"}
           </button>
           <button type="button" className="win-btn accent" onClick={onClose}>
-            Xong
+            {isVi ? "Xong" : "Done"}
           </button>
         </div>
       </div>

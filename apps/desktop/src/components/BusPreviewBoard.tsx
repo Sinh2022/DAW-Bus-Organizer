@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BUS_COLOR_PALETTE, getVocalBusName, shortBusLabel } from "../busCatalog";
-import { BusDef, CustomBusConfig, SongSection, TrackItem } from "../types";
+import { BusDef, CustomBusConfig, LanguageCode, SongSection, TrackItem } from "../types";
 import {
   ClearIcon,
   EditIcon,
@@ -16,6 +16,7 @@ import {
 
 interface BusPreviewBoardProps {
   mode: "existing" | "multitrack";
+  lang?: LanguageCode;
   title: string;
   subtitle: string;
   dawBadge: string;
@@ -125,6 +126,7 @@ function resolvePreviewDest(outDir: string, projName: string, createSubfolder: b
 
 export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   mode,
+  lang = "en-US",
   title,
   subtitle,
   dawBadge,
@@ -176,6 +178,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
   isBusy = false,
 }) => {
   const [search, setSearch] = useState("");
+  const isVi = lang === "vi-VN";
   const [onlySelected, setOnlySelected] = useState(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [pickerState, setPickerState] = useState<{
@@ -630,26 +633,29 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 className="win-btn compact"
                 disabled={isBusy}
                 onClick={onAddWavs}
-                title="Thêm file WAV lẻ vào danh sách hiện tại"
+                title={isVi ? "Thêm file WAV lẻ vào danh sách hiện tại" : "Add more WAV files"}
               >
-                <PlusIcon size={12} /> Thêm WAV
+                <PlusIcon size={12} /> {isVi ? "Thêm WAV" : "Add WAV"}
               </button>
             )}
             <button type="button" className="win-btn compact" disabled={isBusy} onClick={onReloadSource}>
-              Đổi nguồn
+              {isVi ? "Đổi nguồn" : "Change Source"}
             </button>
           </div>
         </div>
 
         {(sections.length > 0 || detectMarkers) && (
           <div className="structure-strip">
-            <label className="structure-strip-toggle" title="Tạo Marker Track cấu trúc bài nhạc khi xuất">
+            <label
+              className="structure-strip-toggle"
+              title={isVi ? "Tạo Marker Track cấu trúc bài nhạc khi xuất" : "Write Song Structure Marker Track on export"}
+            >
               <input
                 type="checkbox"
                 checked={detectMarkers}
                 onChange={(e) => onToggleDetectMarkers?.(e.target.checked)}
               />
-              <span>Marker cấu trúc ({sections.length})</span>
+              <span>{isVi ? `Marker cấu trúc (${sections.length})` : `Structure Markers (${sections.length})`}</span>
             </label>
             {detectMarkers && sections.length > 0 && (
               <div className="structure-strip-pills">
@@ -686,7 +692,9 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
         <section className="win-card audio-pool-card">
           <div className="audio-pool-header">
             <span className="audio-pool-title">
-              {mode === "multitrack" ? "Danh sách Audio" : "Danh sách Track"}
+              {mode === "multitrack"
+                ? isVi ? "Danh sách Audio" : "Audio List"
+                : isVi ? "Danh sách Track" : "Track List"}
             </span>
             <span className="win-pill">
               {isSelectable ? `${selectedCount}/${tracks.length}` : tracks.length}
@@ -697,8 +705,8 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             <SearchIcon size={13} className="bus-search-icon" />
             <input
               className="win-input bus-search-input"
-              placeholder="Lọc tên audio..."
-              aria-label="Lọc tên track hoặc audio"
+              placeholder={isVi ? "Lọc tên audio..." : "Filter audio..."}
+              aria-label={isVi ? "Lọc tên track hoặc audio" : "Filter tracks or audio"}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -706,8 +714,8 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               <button
                 type="button"
                 className="bus-search-clear"
-                aria-label="Xóa từ khóa lọc"
-                title="Xóa từ khóa lọc"
+                aria-label={isVi ? "Xóa từ khóa lọc" : "Clear filter"}
+                title={isVi ? "Xóa từ khóa lọc" : "Clear filter"}
                 onClick={() => setSearch("")}
               >
                 <ClearIcon size={11} />
@@ -723,7 +731,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 disabled={isBusy}
                 onClick={() => onSetTracksIncluded?.(allKeys, true)}
               >
-                Tất cả
+                {isVi ? "Tất cả" : "All"}
               </button>
               <button
                 type="button"
@@ -731,7 +739,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 disabled={isBusy}
                 onClick={() => onSetTracksIncluded?.(allKeys, false)}
               >
-                Bỏ chọn
+                {isVi ? "Bỏ chọn" : "None"}
               </button>
               <button
                 type="button"
@@ -739,14 +747,14 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                 disabled={isBusy}
                 onClick={onInvertSelection}
               >
-                Đảo
+                {isVi ? "Đảo" : "Invert"}
               </button>
               <button
                 type="button"
                 className={`win-link-btn ${onlySelected ? "active-link" : ""}`}
                 onClick={() => setOnlySelected(!onlySelected)}
               >
-                {onlySelected ? "• Đã chọn" : "Đã chọn"}
+                {onlySelected ? (isVi ? "• Đã chọn" : "• Selected") : (isVi ? "Đã chọn" : "Selected")}
               </button>
               {hasSearch && filteredKeys.length > 0 && (
                 <>
@@ -779,7 +787,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
           <div className="audio-pool-list">
             {poolTracks.length === 0 ? (
               <div className="audio-pool-empty">
-                Không có audio nào khớp bộ lọc.
+                {isVi ? "Không có audio nào khớp bộ lọc." : "No matching audio tracks."}
               </div>
             ) : (
               poolTracks.map((trk) => {
@@ -843,10 +851,10 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                         data-no-drag="true"
                         className="audio-bus-tag skipped"
                         disabled={isBusy}
-                        title="Track đang bị bỏ qua — bấm để chọn Bus và đưa lại vào dự án"
+                        title={isVi ? "Track đang bị bỏ qua — bấm để chọn Bus và đưa lại vào dự án" : "Skipped — click to assign a Bus"}
                         onClick={(e) => openBusPicker(e, trk)}
                       >
-                        Bỏ qua
+                        {isVi ? "Bỏ qua" : "Skip"}
                       </button>
                     )}
                   </div>
@@ -860,10 +868,17 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
         <section className="bus-groups-pane">
           <div className="bus-toolbar">
             <span className="bus-hint">
-              Đang hiển thị {nonEmptyBusCount} Bus có track
-              {hiddenEmptyBuiltins.length > 0 && !showEmptyBuses
-                ? ` • ${hiddenEmptyBuiltins.length} Bus trống đã ẩn`
-                : ""}
+              {isVi
+                ? `Đang hiển thị ${nonEmptyBusCount} Bus có track${
+                    hiddenEmptyBuiltins.length > 0 && !showEmptyBuses
+                      ? ` • ${hiddenEmptyBuiltins.length} Bus trống đã ẩn`
+                      : ""
+                  }`
+                : `Showing ${nonEmptyBusCount} active Buses${
+                    hiddenEmptyBuiltins.length > 0 && !showEmptyBuses
+                      ? ` • ${hiddenEmptyBuiltins.length} empty hidden`
+                      : ""
+                  }`}
             </span>
             <div className="bus-toolbar-right">
               {overrideCount > 0 && (
@@ -873,7 +888,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   disabled={isBusy}
                   onClick={onResetOverrides}
                 >
-                  <ResetIcon size={12} /> Đặt lại {overrideCount} track
+                  <ResetIcon size={12} /> {isVi ? `Đặt lại ${overrideCount} track` : `Reset ${overrideCount}`}
                 </button>
               )}
               {(hiddenEmptyBuiltins.length > 0 || showEmptyBuses) && (
@@ -882,9 +897,11 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   className={`win-btn subtle compact ${showEmptyBuses ? "active-filter" : ""}`}
                   disabled={isBusy}
                   onClick={() => setShowEmptyBuses((v) => !v)}
-                  title="Bật/tắt hiển thị các Bus mặc định đang chưa có track"
+                  title={isVi ? "Bật/tắt hiển thị các Bus mặc định đang chưa có track" : "Show or hide empty built-in Buses"}
                 >
-                  {showEmptyBuses ? "Ẩn Bus trống" : `Hiện tất cả (+${hiddenEmptyBuiltins.length})`}
+                  {showEmptyBuses
+                    ? isVi ? "Ẩn Bus trống" : "Hide empty"
+                    : isVi ? `Hiện tất cả (+${hiddenEmptyBuiltins.length})` : `Show all (+${hiddenEmptyBuiltins.length})`}
                 </button>
               )}
               <div className="bus-add-anchor">
@@ -897,17 +914,17 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                     setAddBusOpen((v) => !v);
                   }}
                 >
-                  <PlusIcon size={12} /> Thêm Bus
+                  <PlusIcon size={12} /> {isVi ? "Thêm Bus" : "Add Bus"}
                 </button>
 
                 {addBusOpen && (
-                  <div className="bus-add-popover" role="dialog" aria-label="Thêm Bus mới">
-                    <div className="bus-popover-title">Tạo Bus tùy chỉnh</div>
+                  <div className="bus-add-popover" role="dialog" aria-label={isVi ? "Thêm Bus mới" : "Add Custom Bus"}>
+                    <div className="bus-popover-title">{isVi ? "Tạo Bus tùy chỉnh" : "Create Custom Bus"}</div>
                     <input
                       type="text"
                       autoFocus
                       className="win-input compact"
-                      placeholder="Tên Bus (VD: HORN, SUB, FX 2...)"
+                      placeholder={isVi ? "Tên Bus (VD: HORN, SUB, FX 2...)" : "Bus name (e.g. HORN, SUB...)"}
                       value={newBusName}
                       onChange={(e) => {
                         setNewBusName(e.target.value);
@@ -944,13 +961,15 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                         className="win-btn compact accent"
                         onClick={handleCreateBus}
                       >
-                        <PlusIcon size={11} /> Tạo Bus
+                        <PlusIcon size={11} /> {isVi ? "Tạo Bus" : "Create Bus"}
                       </button>
                     </div>
 
                     {hiddenEmptyBuiltins.length > 0 && (
                       <div className="bus-hidden-builtins">
-                        <div className="bus-popover-sub">Hoặc hiện Bus mặc định đang ẩn:</div>
+                        <div className="bus-popover-sub">
+                          {isVi ? "Hoặc hiện Bus mặc định đang ẩn:" : "Or reveal a hidden built-in Bus:"}
+                        </div>
                         <div className="bus-hidden-chips">
                           {hiddenEmptyBuiltins.map((hb) => (
                             <button
@@ -1059,7 +1078,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                           ) : (
                             <span
                               className={`bus-card-title ${isEditable ? "editable" : ""}`}
-                              title={isEditable ? "Nhấp đúp để đổi tên Bus" : group.label}
+                              title={isEditable ? (isVi ? "Nhấp đúp để đổi tên Bus" : "Double-click to rename Bus") : group.label}
                               onDoubleClick={() => {
                                 if (!isEditable || isBusy) return;
                                 setEditingBusId(group.id);
@@ -1119,7 +1138,9 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
 
                       {group.items.length === 0 ? (
                         <div className="bus-empty-drop">
-                          {isDropHover ? `Thả vào ${group.label}` : "Kéo thả track vào đây"}
+                          {isDropHover
+                            ? isVi ? `Thả vào ${group.label}` : `Drop into ${group.label}`
+                            : isVi ? "Kéo thả track vào đây" : "Drag tracks here"}
                         </div>
                       ) : (
                         <div className="bus-track-list">
@@ -1147,7 +1168,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                                 <span className="bus-track-name" title={trk.name}>
                                   {trk.name}
                                 </span>
-                                {isEdited && <span className="bus-edited-tag">Đã chỉnh</span>}
+                                {isEdited && <span className="bus-edited-tag">{isVi ? "Đã chỉnh" : "Edited"}</span>}
                                 <button
                                   type="button"
                                   data-no-drag="true"
@@ -1178,39 +1199,39 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
         {mode === "multitrack" ? (
           <>
             <div className="mt-compact-row">
-              <span className="stage-export-label">Xuất dự án</span>
+              <span className="stage-export-label">{isVi ? "Xuất dự án" : "Export"}</span>
               <input
                 className="win-input compact mt-name-input"
-                aria-label="Tên Project mới"
+                aria-label={isVi ? "Tên Project mới" : "Project Name"}
                 disabled={isBusy}
                 value={mtProjectName}
                 onChange={(e) => onChangeMtProjectName?.(e.target.value)}
-                placeholder="Tên Project..."
-                title="Tên Project mới"
+                placeholder={isVi ? "Tên Project..." : "Project name..."}
+                title={isVi ? "Tên Project mới" : "Project name"}
               />
               <div className="win-input-group mt-outdir-group">
                 <input
                   className="win-input compact"
-                  aria-label="Thư mục lưu Project mới"
+                  aria-label={isVi ? "Thư mục lưu Project mới" : "Output Folder"}
                   disabled={isBusy}
                   value={mtOutDir}
                   onChange={(e) => onChangeMtOutDir?.(e.target.value)}
-                  placeholder="Thư mục lưu Project mới..."
-                  title={`Đích xuất: ${destPreview}${mtCopyAudio ? "\\Audio" : ""}`}
+                  placeholder={isVi ? "Thư mục lưu Project mới..." : "Output folder..."}
+                  title={`${isVi ? "Đích xuất" : "Destination"}: ${destPreview}${mtCopyAudio ? "\\Audio" : ""}`}
                 />
                 <button
                   type="button"
                   className="win-btn compact"
                   disabled={isBusy}
                   onClick={onBrowseMtOutDir}
-                  title="Chọn thư mục lưu Project mới"
+                  title={isVi ? "Chọn thư mục lưu Project mới" : "Browse output folder"}
                 >
-                  <FolderIcon size={13} /> Chọn...
+                  <FolderIcon size={13} /> {isVi ? "Chọn..." : "Browse..."}
                 </button>
               </div>
               <label
                 className="win-inline-check"
-                title={`Tạo thư mục con theo tên Project → ${destPreview}`}
+                title={`${isVi ? "Tạo thư mục con theo tên Project" : "Create project subfolder"} → ${destPreview}`}
               >
                 <input
                   type="checkbox"
@@ -1218,7 +1239,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   checked={mtCreateSubfolder}
                   onChange={(e) => onToggleMtSubfolder?.(e.target.checked)}
                 />
-                <span>Thư mục con</span>
+                <span>{isVi ? "Thư mục con" : "Subfolder"}</span>
               </label>
               <label
                 className="win-inline-check"
@@ -1268,26 +1289,30 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
               </span>
               <div className="mt-dest-alerts">
                 {selectedCount === 0 && (
-                  <span className="win-pill warn">Chọn ít nhất 1 WAV</span>
+                  <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 WAV" : "Select at least 1 WAV"}</span>
                 )}
                 {mtTargetDaws.length === 0 && (
-                  <span className="win-pill warn">Chọn ít nhất 1 DAW đích</span>
+                  <span className="win-pill warn">{isVi ? "Chọn ít nhất 1 DAW đích" : "Select at least 1 DAW"}</span>
                 )}
               </div>
             </div>
           </>
         ) : (
           <div className="existing-export-row">
-            <span className="stage-export-label">Xuất dự án</span>
+            <span className="stage-export-label">{isVi ? "Xuất dự án" : "Export"}</span>
             <span className="existing-export-path" title={subtitle}>
               {overwriteExisting
-                ? `Ghi đè trực tiếp file gốc (+ tự tạo bản sao lưu .bak): ${subtitle}`
-                : `Xuất bản mới (_Organized) cạnh file gốc: ${subtitle}`}
+                ? isVi
+                  ? `Ghi đè trực tiếp file gốc (+ tự tạo bản sao lưu .bak): ${subtitle}`
+                  : `Overwrite original (+ .bak backup): ${subtitle}`
+                : isVi
+                  ? `Xuất bản mới (_Organized) cạnh file gốc: ${subtitle}`
+                  : `Export copy (_Organized) alongside original: ${subtitle}`}
             </span>
             {onToggleOverwrite && (
               <label
                 className="win-inline-check"
-                title="Tự động sao lưu .bak trước khi ghi đè file gốc"
+                title={isVi ? "Tự động sao lưu .bak trước khi ghi đè file gốc" : "Automatically create a .bak backup before overwriting"}
               >
                 <input
                   type="checkbox"
@@ -1295,7 +1320,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                   checked={overwriteExisting}
                   onChange={(e) => onToggleOverwrite(e.target.checked)}
                 />
-                <span>Ghi đè gốc (.bak)</span>
+                <span>{isVi ? "Ghi đè gốc (.bak)" : "Overwrite (.bak)"}</span>
               </label>
             )}
             {configSummary && onOpenConfig && (
@@ -1385,7 +1410,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
             }}
           >
             <span className="bus-dot" style={{ backgroundColor: "#F59E0B" }} />
-            <span>Ngoài Bus (Top-Level)</span>
+            <span>{isVi ? "Ngoài Bus (Top-Level)" : "Top-Level (No Bus)"}</span>
           </button>
         </div>
       )}
@@ -1396,7 +1421,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
           className="bus-color-popover"
           style={{ top: colorPopover.top, left: colorPopover.left }}
         >
-          <div className="bus-popover-sub">Chọn màu Bus</div>
+          <div className="bus-popover-sub">{isVi ? "Chọn màu Bus" : "Bus Color"}</div>
           <div className="bus-swatch-grid">
             {BUS_COLOR_PALETTE.map((hex) => (
               <button
@@ -1444,7 +1469,7 @@ export const BusPreviewBoard: React.FC<BusPreviewBoardProps> = ({
                     : busMap[dragState.hoverBus]?.hex_color || "#60CDFF",
               }}
             >
-              → {dragState.hoverBus === "UNGROUPED" ? "Ngoài Bus" : dragState.hoverBus}
+              → {dragState.hoverBus === "UNGROUPED" ? (isVi ? "Ngoài Bus" : "Top-Level") : dragState.hoverBus}
             </span>
           )}
         </div>

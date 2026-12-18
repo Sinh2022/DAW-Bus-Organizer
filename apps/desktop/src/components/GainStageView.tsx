@@ -3,6 +3,7 @@ import {
   GainStageAnalysis,
   GainStageConfigState,
   GainStageRunResult,
+  LanguageCode,
   RecentItem,
   SongSection,
 } from "../types";
@@ -39,6 +40,7 @@ const SECTION_COLORS: Record<string, string> = {
 };
 
 interface GainStageViewProps {
+  lang?: LanguageCode;
   analysis: GainStageAnalysis | null;
   gainConfig: GainStageConfigState;
   modeOverrides: Record<string, "lufs" | "peak">;
@@ -61,6 +63,7 @@ interface GainStageViewProps {
 }
 
 export const GainStageView: React.FC<GainStageViewProps> = ({
+  lang = "en-US",
   analysis,
   gainConfig,
   modeOverrides,
@@ -83,6 +86,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
 }) => {
   const [newMarkerBar, setNewMarkerBar] = useState("1");
   const [newMarkerLabel, setNewMarkerLabel] = useState("VERSE");
+  const isVi = lang === "vi-VN";
 
   const supportedRecent = useMemo(
     () =>
@@ -101,7 +105,15 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           </div>
           <h2 className="win-hero-title">Auto Gain-Staging &amp; Song Structure</h2>
           <p className="win-hero-desc">
-            Kéo thả hoặc chọn file Project DAW (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) để nhận diện cấu trúc bài nhạc và cân chỉnh Clip Gain chuẩn <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
+            {isVi ? (
+              <>
+                Kéo thả hoặc chọn file Project DAW (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) để nhận diện cấu trúc bài nhạc và cân chỉnh Clip Gain chuẩn <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
+              </>
+            ) : (
+              <>
+                Drop or select a DAW Project (<code>.npr</code>, <code>.cpr</code>, <code>.rpp</code>, <code>.als</code>, <code>.dawproject</code>, <code>.tracktionedit</code>, <code>.ardour</code>) to detect song structure markers and apply 8-bar Clip Gain calibrated to <strong>0 VU = -18 LUFS</strong> / <strong>Peak -8 dBFS</strong>.
+              </>
+            )}
           </p>
           <div className="win-hero-actions">
             <button
@@ -111,12 +123,12 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               onClick={onBrowseProject}
             >
               <MeterIcon size={14} />
-              <span>Chọn file Project DAW...</span>
+              <span>{isVi ? "Chọn file Project DAW..." : "Choose DAW Project..."}</span>
             </button>
           </div>
           {supportedRecent.length > 0 && (
             <div className="gs-recent-box">
-              <div className="gs-recent-title">Mở nhanh Project vừa tạo</div>
+              <div className="gs-recent-title">{isVi ? "Mở nhanh Project vừa tạo" : "Quick Open Recent Project"}</div>
               <div className="gs-recent-list">
                 {supportedRecent.slice(0, 4).map((r) => {
                   const targetPath = r.output_path || r.path;
@@ -213,7 +225,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             <span className="stage-meta-badge">{analysis.bpm} BPM</span>
             <span className="stage-meta-badge">{analysis.time_sig}</span>
             <span className="stage-meta-badge">
-              {analysis.tracks.length} track • {splitTracksCount} track chia đoạn ({totalClipsCount} clip)
+              {isVi
+                ? `${analysis.tracks.length} track • ${splitTracksCount} track chia đoạn (${totalClipsCount} clip)`
+                : `${analysis.tracks.length} tracks • ${splitTracksCount} split (${totalClipsCount} clips)`}
             </span>
           </div>
           <div className="stage-subtitle" title={analysis.path}>
@@ -222,11 +236,11 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
         </div>
         <div className="stage-top-actions">
           <button type="button" className="win-btn" disabled={isBusy} onClick={onBrowseProject}>
-            Đổi project
+            {isVi ? "Đổi project" : "Change Project"}
           </button>
           <button type="button" className="win-btn" disabled={isBusy} onClick={onReanalyze}>
             <RefreshIcon size={13} />
-            <span>Phân tích lại</span>
+            <span>{isVi ? "Phân tích lại" : "Re-analyze"}</span>
           </button>
         </div>
       </div>
@@ -235,7 +249,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
       <div className="gs-panel">
         <div className="gs-panel-head">
           <div className="gs-panel-title">
-            Cấu trúc bài nhạc ({analysis.sections.length} Marker)
+            {isVi
+              ? `Cấu trúc bài nhạc (${analysis.sections.length} Marker)`
+              : `Song Structure (${analysis.sections.length} Markers)`}
           </div>
           <label className="gs-inline-check">
             <input
@@ -243,7 +259,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               checked={updateMarkers}
               onChange={(e) => onSetUpdateMarkers(e.target.checked)}
             />
-            <span>Ghi / Đồng bộ Marker Track vào Project</span>
+            <span>{isVi ? "Ghi / Đồng bộ Marker Track vào Project" : "Write / Sync Marker Track to Project"}</span>
           </label>
         </div>
 
@@ -298,7 +314,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                   type="button"
                   className="gs-marker-del"
                   onClick={() => handleRemoveSection(idx)}
-                  title="Xóa Marker"
+                  title={isVi ? "Xóa Marker" : "Remove Marker"}
                 >
                   <TrashIcon size={11} />
                 </button>
@@ -324,11 +340,11 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               className="gs-marker-bar-input"
               value={newMarkerBar}
               onChange={(e) => setNewMarkerBar(e.target.value)}
-              title="Bar bắt đầu"
+              title={isVi ? "Bar bắt đầu" : "Start bar"}
             />
             <button type="button" className="win-btn win-btn-subtle" onClick={handleAddSection}>
               <PlusIcon size={11} />
-              <span>Thêm</span>
+              <span>{isVi ? "Thêm" : "Add"}</span>
             </button>
           </div>
         </div>
@@ -367,27 +383,34 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
           />
         </div>
         <div className="gs-param-field">
-          <label>Cửa sổ đo</label>
+          <label>{isVi ? "Cửa sổ đo" : "Window"}</label>
           <select
             className="win-select gs-win-select"
             value={gainConfig.window_bars}
             onChange={(e) => onUpdateConfig({ window_bars: Number(e.target.value) })}
           >
-            <option value={8}>8 Bar (Pattern)</option>
-            <option value={4}>4 Bar</option>
-            <option value={0}>Cả Section</option>
+            <option value={8}>{isVi ? "8 Bar (Pattern)" : "8 Bars (Pattern)"}</option>
+            <option value={4}>{isVi ? "4 Bar" : "4 Bars"}</option>
+            <option value={0}>{isVi ? "Cả Section" : "Full Section"}</option>
           </select>
         </div>
-        <label className="gs-inline-check" title="Không cắt giữa nốt ngân dài (Woodwinds, Strings, Pad...)">
+        <label
+          className="gs-inline-check"
+          title={
+            isVi
+              ? "Không cắt giữa nốt ngân dài (Woodwinds, Strings, Pad...)"
+              : "Prevent slicing mid-note on sustained phrases (Woodwinds, Strings, Pads...)"
+          }
+        >
           <input
             type="checkbox"
             checked={gainConfig.phrase_safe}
             onChange={(e) => onUpdateConfig({ phrase_safe: e.target.checked })}
           />
-          <span>Chống cắt giữa nốt</span>
+          <span>{isVi ? "Chống cắt giữa nốt" : "Phrase-Safe"}</span>
         </label>
         <button type="button" className="win-btn" disabled={isBusy} onClick={onReanalyze}>
-          Cập nhật xem trước
+          {isVi ? "Cập nhật xem trước" : "Refresh Preview"}
         </button>
       </div>
 
@@ -398,10 +421,10 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             <tr>
               <th>Track</th>
               <th>Bus</th>
-              <th>Chế độ đo</th>
-              <th>Mức gốc</th>
-              <th>Kế hoạch Clip Gain theo đoạn</th>
-              <th>Chia đoạn</th>
+              <th>{isVi ? "Chế độ đo" : "Meter Mode"}</th>
+              <th>{isVi ? "Mức gốc" : "Source Level"}</th>
+              <th>{isVi ? "Kế hoạch Clip Gain theo đoạn" : "Per-Segment Clip Gain Plan"}</th>
+              <th>{isVi ? "Chia đoạn" : "Splits"}</th>
             </tr>
           </thead>
           <tbody>
@@ -452,7 +475,9 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                   </td>
                   <td>
                     <span className={`gs-split-badge ${tp.split_count > 1 ? "multi" : "single"}`}>
-                      {tp.split_count > 1 ? `${tp.split_count} đoạn` : "Nguyên track"}
+                      {tp.split_count > 1
+                        ? isVi ? `${tp.split_count} đoạn` : `${tp.split_count} segs`
+                        : isVi ? "Nguyên track" : "Whole track"}
                     </span>
                   </td>
                 </tr>
@@ -471,11 +496,13 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
               checked={overwrite}
               onChange={(e) => onSetOverwrite(e.target.checked)}
             />
-            <span>Ghi đè file gốc (tạo .bak)</span>
+            <span>{isVi ? "Ghi đè file gốc (tạo .bak)" : "Overwrite original (.bak)"}</span>
           </label>
           {!analysis.native_clip_gain_supported && (
             <span className="gs-warn-note">
-              FL Studio: sẽ ghi Marker cấu trúc &amp; xuất bảng dB tham khảo
+              {isVi
+                ? "FL Studio: sẽ ghi Marker cấu trúc & xuất bảng dB tham khảo"
+                : "FL Studio: writes Song Markers & dB reference table"}
             </span>
           )}
           {lastResult && (
@@ -494,7 +521,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                 onClick={() => onOpenOutputFolder(lastResult.output_path)}
               >
                 <FolderOpenIcon size={13} />
-                <span>Mở thư mục</span>
+                <span>{isVi ? "Mở thư mục" : "Open Folder"}</span>
               </button>
               <button
                 type="button"
@@ -503,7 +530,7 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
                 onClick={() => onOpenInDaw(lastResult.output_path)}
               >
                 <ExternalIcon size={13} />
-                <span>Mở bằng DAW</span>
+                <span>{isVi ? "Mở bằng DAW" : "Open in DAW"}</span>
               </button>
             </>
           )}
@@ -514,7 +541,11 @@ export const GainStageView: React.FC<GainStageViewProps> = ({
             onClick={onApplyGainStage}
           >
             <PlayIcon size={12} />
-            <span>{isBusy ? "Đang áp dụng..." : "Áp dụng Gain-Staging"}</span>
+            <span>
+              {isBusy
+                ? isVi ? "Đang áp dụng..." : "Applying..."
+                : isVi ? "Áp dụng Gain-Staging" : "Apply Gain-Staging"}
+            </span>
           </button>
         </div>
       </div>
